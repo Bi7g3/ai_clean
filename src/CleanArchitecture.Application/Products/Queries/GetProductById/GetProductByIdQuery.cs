@@ -1,10 +1,15 @@
+using CleanArchitecture.Application.Common;
+using CleanArchitecture.Application.Common.Interfaces;
 using CleanArchitecture.Application.DTOs;
 using CleanArchitecture.Application.Interfaces;
 using MediatR;
 
 namespace CleanArchitecture.Application.Products.Queries.GetProductById;
 
-public record GetProductByIdQuery(Guid Id) : IRequest<ProductDto?>;
+public record GetProductByIdQuery(Guid Id) : IRequest<ProductDto?>, ICacheableQuery<ProductDto?>
+{
+    public string CacheKey => CacheKeys.GetProductById(Id);
+}
 
 public class GetProductByIdQueryHandler : IRequestHandler<GetProductByIdQuery, ProductDto?>
 {

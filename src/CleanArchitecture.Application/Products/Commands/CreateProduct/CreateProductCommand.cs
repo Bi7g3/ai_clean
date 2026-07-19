@@ -1,3 +1,5 @@
+using CleanArchitecture.Application.Common;
+using CleanArchitecture.Application.Common.Interfaces;
 using CleanArchitecture.Application.DTOs;
 using CleanArchitecture.Application.Interfaces;
 using CleanArchitecture.Domain.Entities;
@@ -11,7 +13,10 @@ public record CreateProductCommand(
     string? Description,
     decimal Price,
     int StockQuantity,
-    ProductStatus Status) : IRequest<ProductDto>;
+    ProductStatus Status) : IRequest<ProductDto>, IInvalidatesCache
+{
+    public string[] InvalidatedCacheKeys => [CacheKeys.GetAllProducts];
+}
 
 public class CreateProductCommandHandler : IRequestHandler<CreateProductCommand, ProductDto>
 {

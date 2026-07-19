@@ -1,9 +1,14 @@
+using CleanArchitecture.Application.Common;
+using CleanArchitecture.Application.Common.Interfaces;
 using CleanArchitecture.Application.Interfaces;
 using MediatR;
 
 namespace CleanArchitecture.Application.Products.Commands.DeleteProduct;
 
-public record DeleteProductCommand(Guid Id) : IRequest<bool>;
+public record DeleteProductCommand(Guid Id) : IRequest<bool>, IInvalidatesCache
+{
+    public string[] InvalidatedCacheKeys => [CacheKeys.GetAllProducts, CacheKeys.GetProductById(Id)];
+}
 
 public class DeleteProductCommandHandler : IRequestHandler<DeleteProductCommand, bool>
 {
