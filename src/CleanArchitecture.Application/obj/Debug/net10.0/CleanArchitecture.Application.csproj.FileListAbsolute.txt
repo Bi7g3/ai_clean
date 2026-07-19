@@ -1,0 +1,15 @@
+C:\Proje\CleanArchitecture\src\CleanArchitecture.Application\bin\Debug\net10.0\CleanArchitecture.Application.deps.json
+C:\Proje\CleanArchitecture\src\CleanArchitecture.Application\bin\Debug\net10.0\CleanArchitecture.Application.dll
+C:\Proje\CleanArchitecture\src\CleanArchitecture.Application\bin\Debug\net10.0\CleanArchitecture.Application.pdb
+C:\Proje\CleanArchitecture\src\CleanArchitecture.Application\bin\Debug\net10.0\CleanArchitecture.Domain.dll
+C:\Proje\CleanArchitecture\src\CleanArchitecture.Application\bin\Debug\net10.0\CleanArchitecture.Domain.pdb
+C:\Proje\CleanArchitecture\src\CleanArchitecture.Application\obj\Debug\net10.0\CleanArchitecture.Application.csproj.AssemblyReference.cache
+C:\Proje\CleanArchitecture\src\CleanArchitecture.Application\obj\Debug\net10.0\CleanArchitecture.Application.GeneratedMSBuildEditorConfig.editorconfig
+C:\Proje\CleanArchitecture\src\CleanArchitecture.Application\obj\Debug\net10.0\CleanArchitecture.Application.AssemblyInfoInputs.cache
+C:\Proje\CleanArchitecture\src\CleanArchitecture.Application\obj\Debug\net10.0\CleanArchitecture.Application.AssemblyInfo.cs
+C:\Proje\CleanArchitecture\src\CleanArchitecture.Application\obj\Debug\net10.0\CleanArchitecture.Application.csproj.CoreCompileInputs.cache
+C:\Proje\CleanArchitecture\src\CleanArchitecture.Application\obj\Debug\net10.0\CleanArc.03AFA812.Up2Date
+C:\Proje\CleanArchitecture\src\CleanArchitecture.Application\obj\Debug\net10.0\CleanArchitecture.Application.dll
+C:\Proje\CleanArchitecture\src\CleanArchitecture.Application\obj\Debug\net10.0\refint\CleanArchitecture.Application.dll
+C:\Proje\CleanArchitecture\src\CleanArchitecture.Application\obj\Debug\net10.0\CleanArchitecture.Application.pdb
+C:\Proje\CleanArchitecture\src\CleanArchitecture.Application\obj\Debug\net10.0\ref\CleanArchitecture.Application.dll
