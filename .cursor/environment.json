@@ -1,0 +1,21 @@
+{
+  "name": "CleanArchitecture .NET 10 API",
+  "user": "ubuntu",
+  "build": {
+    "dockerfile": "Dockerfile"
+  },
+  "install": "dotnet restore CleanArchitecture.slnx && dotnet build CleanArchitecture.slnx --no-restore -c Debug",
+  "start": "bash .cursor/start.sh",
+  "terminals": [
+    {
+      "name": "WebAPI",
+      "command": "ASPNETCORE_ENVIRONMENT=Development ASPNETCORE_URLS=http://localhost:5164 ConnectionStrings__PostgreSQL='Host=localhost;Port=5432;Database=cleanarch;Username=cleanarch;Password=cleanarch123' ConnectionStrings__Redis='localhost:6379' dotnet run --project src/CleanArchitecture.WebAPI"
+    }
+  ],
+  "ports": [
+    {
+      "name": "WebAPI",
+      "port": 5164
+    }
+  ]
+}
