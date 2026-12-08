@@ -1,0 +1,89 @@
+MOTO MOTO — YENİ KATALOG MARC (sürüm 1.0) — KURULUM VE KULLANIM
+
+Bu eklenti okulkutuphaneleri.meb.gov.tr üzerindeki katalog talebi listesinde çalışır.
+Listedeki talepleri okur, Koha ve açık bibliyografik kaynaklarda arar, MARC21 XML
+Kataloglama Talimatı'na uyan kayıtları üretir. Dosyalar sizin seçtiğiniz klasöre,
+en fazla 50 XML'lik parçalar halinde yazılır. Siz bu dosyaları otomasyona kendiniz
+içe aktarırsınız.
+
+Eklenti siteye katalog kaydı yazmaz, talep tamamlamaz, ad veya ISBN değiştirmez.
+Okul ve kişi bilgisi dosyaların içine yazılmaz. Dosya adında kitabın başlığı olur.
+
+------------------------------------------------------------
+KURULUM (bir kez)
+------------------------------------------------------------
+1. Bu klasörü olduğu yerde tutun. Chrome eklentiyi buradan çalıştırır.
+2. Chrome'da adres çubuğuna chrome://extensions yazın.
+3. Sağ üstte "Geliştirici modu"nu açın.
+4. "Paketlenmemiş öğe yükle" düğmesine basın, içinde manifest.json olan
+   bu klasörü seçin.
+5. Kartta "Moto Moto – Yeni Katalog MARC" görünmeli.
+6. Katalog talepleri sayfasını yenileyin.
+
+Yeni sürüm gelirse dosyaları değiştirin, chrome://extensions kartındaki
+↻ düğmesine basın, siteyi yenileyin.
+
+------------------------------------------------------------
+KULLANIM
+------------------------------------------------------------
+1. Yeni katalog taleplerinin listelendiği sayfayı açın. Arama kutusuna okulun
+   adını yazıp ilgili sekmeye (örneğin Beklemede) tıklayın ki liste yüklensin.
+2. Sağ altta "MARC" düğmesine basın.
+3. "Klasör seç" ile boş bir klasör verin. XML dosyaları onun içine yazılır.
+   Klasör vermezseniz parça ZIP olarak indirilir.
+4. "Listeyi al" okulun süzülmüş taleplerini 50'şer sayfa okur. Yarıda kalırsa
+   yeniden basın; kaldığı yerden sürer.
+5. "Sonraki 50 üret" sıradaki 50 işlenmemiş talebi arar.
+   "Kalanı üret" durana veya liste bitene kadar 50'şer devam eder.
+   Doğrulanamayan talep XML olmaz; raporda "doğrulanamadı" yazar.
+6. Klasör düzeni:
+
+   OkulAdi/
+     parca01/001_baslik.xml … en fazla 50 dosya
+     parca01.zip
+     parca02/ …
+     _rapor.csv
+
+   Her XML tek kitap, tek <record>. Rapor sütunları: sıra, talep no, ISBN,
+   başlık, durum, yapılan düzeltmeler, uyarılar.
+   Durum: oluşturuldu, tekrar, doğrulanamadı.
+
+------------------------------------------------------------
+NEYİ KAYIT SAYAR
+------------------------------------------------------------
+Bir talebin XML'i ancak şu halde yazılır:
+
+- Kitap adı Koha, Google Books veya Open Library kaydıyla tutuyor
+  (ya da ISBN ile birlikte yazar veya yayınevi tuttuğu için ad düzeltiliyor) ve
+- Ad, yazar, ISBN, yayınevi, yıldan en az üçü tutarlı.
+
+Tutmuyorsa kayıt uydurulmaz. "Doğrulanamayanı listedeki bilgilerle oluştur"
+kutusunu açarsanız, adı ve yayınevi olan talep asgari kayıt olur; raporda
+"asgari kayıt" yazar. Dewey numarası kaynakta yoksa türe göre atanır ve
+uyarıya geçilir. Emin olmadığınız dosyayı içe aktarmayın.
+
+Talepteki yıl ve baskı esastır. Kaynak başka yıl gösterse de, ISBN o yılı
+imkânsız kılmıyorsa talepteki yıl yazılır.
+Aynı eser, ISBN, baskı ve yıl daha önce üretildiyse veya otomasyon
+kataloğunda aynı baskı varsa yeniden XML yazılmaz; raporda "tekrar" olur.
+Aynı ISBN'in farklı yılı ayrı kayıttır.
+
+Setin öteki ciltleri kaynakta tek tek doğrulanamazsa yalnız bulunan kitap
+yazılır ve raporda belirtilir. Kitap adı uydurulmaz.
+
+------------------------------------------------------------
+DIŞ ARAMA
+------------------------------------------------------------
+Koha (sitenin kendi araması) yetmezse kitabın adı, yazarı, ISBN'i ve
+yayınevi Open Library ile Google Books'a sorulur. Okul, kullanıcı veya
+talep numarası gitmez. Bu arama çalışmazsa yalnız Koha sonucu kullanılır.
+
+------------------------------------------------------------
+DİKKAT
+------------------------------------------------------------
+- "Bu listenin kaydını sil" o süzgünün ilerleme kaydını siler. Klasördeki
+  dosyalar durur. Başka okullar etkilenmez.
+- Chrome penceresini kapatmayın; bilgisayar uyumasın.
+- Oturum dolarsa siteye yeniden girip sekmeye tıklayın, devam edin.
+- Üretilen XML'i içe aktarmak sizin işinizdir. Yanlış künye size aittir;
+  uyarı sütununu okumadan yüklemeyin.
