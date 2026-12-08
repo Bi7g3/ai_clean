@@ -410,6 +410,141 @@
     };
   }
 
+  function blankSource(from) {
+    return {
+      from, title: '', subtitle: '', authors: [], isbn: '', setIsbn: false,
+      publisher: '', place: '', year: null, edition: null, pages: null, illustrated: false,
+      subjects: [], series: null, originalTitle: '', originalLang: '', language: '',
+      dewey: '', summary: '', contents: [], genre: '',
+    };
+  }
+
+  function decodeHtml(s) {
+    return String(s || '')
+      .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
+      .replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16)))
+      .replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'")
+      .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&nbsp;/g, ' ');
+  }
+  function stripTags(s) {
+    return cleanText(decodeHtml(String(s || '').replace(/<[^>]+>/g, ' ')));
+  }
+
+  const PUBLISHER_SITES = [
+    { word: 'timas', url: (q) => `https://timas.com.tr/arama?q=${encodeURIComponent(q)}` },
+    { word: 'beyan', url: (q) => `https://www.beyanyayinlari.com/search?p=Products&q=${encodeURIComponent(q)}` },
+  ];
+  function publisherQuery(name, q) {
+    const words = foldWords(name).split(/[^a-z0-9]+/).filter(Boolean);
+    const hit = PUBLISHER_SITES.find((s) => words.includes(s.word));
+    return hit && q ? hit.url(q) : '';
+  }
+
+  function parsePublisherPage(html, publisherName) {
+    const out = [];
+    const seen = new Set();
+    const push = (title, author, publisher) => {
+      const cleanTitle = stripTags(title).replace(/\s*[/:]\s*$/, '');
+      if (!cleanTitle || seen.has(fold(cleanTitle))) return;
+      seen.add(fold(cleanTitle));
+      const src = blankSource('yayinevi');
+      src.title = cleanTitle;
+      src.publisher = stripTags(publisher || publisherName || '');
+      const who = stripTags(author);
+      if (who) src.authors = [{ name: who, role: 'yazar' }];
+      out.push(src);
+    };
+    const page = String(html || '');
+    for (const m of page.matchAll(/(?:class|data-toggle)="product-title"[^>]*>([^<]+)<[\s\S]{0,500}?class="product-item__author"[^>]*>([^<]*)</gi)) {
+      push(m[1], m[2], publisherName);
+    }
+    for (const m of page.matchAll(/class="name"\s*>\s*<a[^>]*>([^<]+)<\/a>[\s\S]{0,400}?class="publisher"[^>]*>\s*(?:<a[^>]*>)?([^<]+)/gi)) {
+      push(m[1], '', m[2]);
+    }
+    return out.slice(0, 5);
+  }
+
+  function parseTokat(html) {
+    const chunks = String(html || '').split('<td class="result_headers">Materyal Türü:').slice(1);
+    return chunks.map((chunk) => {
+      const field = (label) => {
+        const m = chunk.match(new RegExp(`class="result_headers">${label}:</td><td>([\\s\\S]*?)</td>`));
+        return m ? stripTags(m[1]) : '';
+      };
+      const src = blankSource('tokat');
+      src.title = field('Başlık').split('/')[0].replace(/\s+$/, '');
+      const author = field('Yazar').replace(/[.,\s]+$/, '');
+      if (author) src.authors = [{ name: author, role: 'yazar' }];
+      const isbn = parseIsbn(field('ISBN'));
+      if (isbn.valid) src.isbn = isbn.i13;
+      src.year = yearNumber(field('Yayın Yılı'));
+      src.edition = editionNumber(field('Bası'));
+      src.language = langCode(field('Dil'));
+      const subject = field('Konu');
+      if (subject) src.subjects = [{ term: subject.split(' ').slice(0, 8).join(' '), kind: '653' }];
+      return src.title ? src : null;
+    }).filter(Boolean).slice(0, 5);
+  }
+
+  function parseKasif(payload) {
+    const rows = Array.isArray(payload?.d) ? payload.d : (Array.isArray(payload) ? payload : []);
+    return rows.map((row) => {
+      const src = blankSource('milli');
+      src.title = cleanText(row.ArananKelime || '').replace(/\s*[/:]\s*$/, '');
+      src.authors = (row.YazLstEach || [])
+        .map((y) => ({ name: cleanText(y.yazaradi || y.yazaradiHL || ''), role: 'yazar' }))
+        .filter((a) => a.name);
+      const placeRaw = cleanText(row.YayinYeri || '');
+      const split = placeRaw.match(/^([^:]{2,60})\s*:\s*(.+)$/);
+      if (split) {
+        src.place = cleanText(split[1]);
+        src.publisher = cleanText(split[2].replace(/,?\s*\d{4}.*$/, '').replace(/,\s*$/, ''));
+        src.year = yearNumber(row.YayinTarihi) || yearNumber(split[2]);
+      } else {
+        src.place = placeRaw;
+        src.year = yearNumber(row.YayinTarihi);
+      }
+      src.pages = Number(String(row.SayfaAraligi || '').replace(/\D/g, '')) || null;
+      const isbn = parseIsbn(row.ISBN || row.Isbn || '');
+      if (isbn.valid) src.isbn = isbn.i13;
+      return src.title ? src : null;
+    }).filter(Boolean).slice(0, 5);
+  }
+
+  function parseMilliList(html) {
+    const out = [];
+    for (const m of String(html || '').matchAll(/<tr>\s*<td class="text-center">\d+<\/td>\s*<td>([\s\S]*?)<\/td>\s*<td[\s\S]*?<\/td>\s*<td>([\s\S]*?)<\/td>[\s\S]*?href="(\/tr\/books\/catalog\/details\/\d+[^"]*)"/g)) {
+      const title = stripTags(m[1]).replace(/\s*[/:]\s*$/, '');
+      if (!title) continue;
+      out.push({ title, author: stripTags(m[2]), path: m[3] });
+    }
+    return out.slice(0, 5);
+  }
+
+  function sourceFromMilliDetail(html) {
+    const fields = {};
+    for (const m of String(html || '').matchAll(/<th>\s*([^<]+?)\s*<\/th>\s*<td>([\s\S]*?)<\/td>/g)) {
+      fields[stripTags(m[1])] = stripTags(m[2]);
+    }
+    const src = blankSource('milli');
+    src.title = (fields['Eser Adı'] || '').replace(/\s*[/:]\s*$/, '');
+    if (fields['Yazar Adı']) src.authors = [{ name: fields['Yazar Adı'], role: 'yazar' }];
+    src.year = yearNumber(fields['Yayın Tarihi']);
+    src.publisher = fields['Yayınevi'] || fields['Yayınlayan'] || '';
+    src.place = (fields['Yayın Yeri'] || fields['İstinsah Yeri'] || '').replace(/:\s*$/, '');
+    const isbn = parseIsbn(fields.ISBN || fields['ISBN/ISSN'] || '');
+    if (isbn.valid) src.isbn = isbn.i13;
+    const pages = Number(String(fields['Sayfa Sayısı'] || '').replace(/\D/g, ''));
+    if (pages > 0 && pages < 5000) src.pages = pages;
+    return src.title ? src : null;
+  }
+
+  function createdCsv(rows) {
+    const head = ['sıra', 'ISBN', 'eser adı'];
+    const body = [head, ...(rows || [])].map((r) => r.map(csvCell).join(';')).join('\r\n');
+    return `\uFEFF${body}\r\n`;
+  }
+
   function sourceAuthorsText(src) {
     return (src.authors || []).filter((a) => a.role === 'yazar').map((a) => a.name).join('; ');
   }
@@ -431,8 +566,8 @@
     // adopted already implies isbn + author or publisher. hits then has isbn and one more: length >= 2.
     // Require a third agreement when the title itself did not match: isbn + author + publisher, or isbn + one of them + year.
     const adoptedOk = adopted && hits.length >= 3;
-    const rank = (src.from === 'koha' ? 10 : src.from === 'google' ? 3 : 1) + hits.length
-      + (src.dewey ? 2 : 0) + (src.pages ? 1 : 0);
+    const fromRank = { yayinevi: 12, koha: 11, milli: 9, tokat: 8, google: 3, openlibrary: 1 };
+    const rank = (fromRank[src.from] || 0) + hits.length + (src.dewey ? 2 : 0) + (src.pages ? 1 : 0);
     return { ok: (titleOk && hits.length >= 3) || adoptedOk, hits, titleOk, isbnSame, authorSame, pubSame, yearSame, adopted, rank };
   }
 
@@ -1106,8 +1241,9 @@
   return {
     GENRES, fold, titlesMatch, pubsMatch, authorsMatch, parseIsbn, normalizeRequest,
     parseMarcXml, sourceFromKoha, sourceFromGoogle, sourceFromOpenLibrary,
+    publisherQuery, parsePublisherPage, parseTokat, parseKasif, parseMilliList, sourceFromMilliDetail,
     assess, lintXml, fieldsOf, fileName, schoolSlug, fingerprintOf,
-    catalogIsDuplicate, catalogIsbnNote, csvDocument, zipStore, crc32,
+    catalogIsDuplicate, catalogIsbnNote, csvDocument, createdCsv, zipStore, crc32,
     build008, editionNumber, yearNumber,
   };
 });

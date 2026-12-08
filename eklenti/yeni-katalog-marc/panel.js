@@ -403,13 +403,16 @@
     extPending.delete(d.id);
     done(d.res || { ok: false, error: 'boş cevap' });
   });
-  function extJson(url) {
+  function extFetch(spec) {
     const id = ++extSeq;
     return new Promise((resolve) => {
       const t = setTimeout(() => { extPending.delete(id); resolve({ ok: false, error: 'zaman aşımı' }); }, 12000);
       extPending.set(id, (res) => { clearTimeout(t); resolve(res); });
-      window.postMessage({ source: 'moto-marc-page', type: 'fetch-json', id, url }, '*');
+      window.postMessage({ source: 'moto-marc-page', type: 'fetch-json', id, ...spec }, '*');
     });
+  }
+  function extJson(url) {
+    return extFetch({ url, accept: 'application/json' });
   }
 
   async function catalogItems(req) {
@@ -441,7 +444,63 @@
     return { sources, error: '' };
   }
 
-  async function externalSources(req) {
+  function kasifBody(term, fld) {
+    return JSON.stringify({
+      sorgu: term, yazar: '', dergi: '', konu: '', dil: '', baslangic: '1',
+      yayinyil: '', yayinbityil: '', detay: '', aramatip: '', detayliara: '0', aramayonu: '',
+      makale_yazar: '', sadeceyazardergi: '', dergiid: '', dosyayaz: '', yazarid: '',
+      mattur: '', fld: String(fld), Cond: '', NvBar: '0', YEvi: '', YilFlt: '', MatN: '5',
+      fld2: '', fld3: '', Cond3: '',
+    });
+  }
+  function tokatUrl(host, keyword, field) {
+    const q = new URLSearchParams({
+      _f: '1', the_page: '1', cwid: '2', keyword, tokat_search_field: String(field), order: '0', command: 'Tara',
+    });
+    return `https://${host}/?${q}`;
+  }
+  async function kasifSources(term, fld) {
+    const res = await extFetch({
+      url: 'https://kasif.mkutup.gov.tr/OpacArama.aspx/IcerikGetir',
+      method: 'POST', body: kasifBody(term, fld), accept: 'application/json',
+    });
+    return res.ok ? MM.parseKasif(res.json) : [];
+  }
+  async function tokatSources(keyword, field) {
+    for (const host of ['toplukatalog.tr', 'www.toplukatalog.gov.tr']) {
+      const res = await extFetch({ url: tokatUrl(host, keyword, field), accept: 'text/html' });
+      const html = res.ok ? (res.text || '') : '';
+      if (html.includes('result_headers')) return MM.parseTokat(html);
+    }
+    return [];
+  }
+  async function milliSources(term) {
+    const listUrl = 'https://dijital-kutuphane.mkutup.gov.tr/tr/books/catalog/list/?BooksCatalogListPageNo=1&BookCatalogSearchCriteria=' + encodeURIComponent(term);
+    const res = await extFetch({ url: listUrl, accept: 'text/html' });
+    if (!res.ok || !res.text) return [];
+    const rows = MM.parseMilliList(res.text);
+    const sources = [];
+    for (const row of rows.slice(0, 2)) {
+      const path = row.path.includes('?') ? row.path : `${row.path}?SearchType=1`;
+      const detail = await extFetch({ url: 'https://dijital-kutuphane.mkutup.gov.tr' + path, accept: 'text/html' });
+      const src = detail.ok ? MM.sourceFromMilliDetail(detail.text || '') : null;
+      if (src) {
+        if (!src.authors.length && row.author) src.authors = [{ name: row.author, role: 'yazar' }];
+        sources.push(src);
+      } else if (row.title) {
+        sources.push({ ...MM.parseKasif({ d: [{ ArananKelime: row.title, YazLstEach: row.author ? [{ yazaradi: row.author }] : [] }] })[0] });
+      }
+    }
+    return sources.filter((s) => s && s.title);
+  }
+  async function publisherSources(req) {
+    const q = req.title || (req.isbn?.valid ? req.isbn.i13 : '');
+    const url = MM.publisherQuery(req.publisher, q);
+    if (!url) return [];
+    const res = await extFetch({ url, accept: 'text/html' });
+    return res.ok ? MM.parsePublisherPage(res.text || '', req.publisher) : [];
+  }
+  async function webSources(req) {
     const sources = [];
     const queries = [];
     if (req.isbn?.valid) queries.push({ g: 'isbn:' + req.isbn.i13, o: 'isbn=' + encodeURIComponent(req.isbn.i13) });
@@ -458,6 +517,33 @@
       if (o.ok) for (const doc of o.json.docs || []) sources.push(MM.sourceFromOpenLibrary(doc));
       if (sources.length) break;
     }
+    return sources.filter((s) => s.title);
+  }
+  async function gather(jobs) {
+    const batches = await Promise.all(jobs.map(async (job) => {
+      try { return await job(); }
+      catch { return []; }
+    }));
+    return batches.flat().filter((s) => s && s.title);
+  }
+  async function externalSources(req) {
+    const term = req.isbn?.valid ? req.isbn.i13 : req.title;
+    const fld = req.isbn?.valid ? '4' : '1';
+    const tokatField = req.isbn?.valid ? '4' : '2';
+    let sources = await gather([
+      () => publisherSources(req),
+      () => (term ? kasifSources(term, fld) : []),
+      () => (term ? tokatSources(term, tokatField) : []),
+      () => (term ? milliSources(term) : []),
+    ]);
+    const hit = () => sources.some((s) => MM.titlesMatch(req.title, s.title) || (req.isbn?.valid && s.isbn === req.isbn.i13));
+    if (req.isbn?.valid && req.title && !hit() && !stopFlag) {
+      sources = sources.concat(await gather([
+        () => kasifSources(req.title, '1'),
+        () => tokatSources(req.title, '2'),
+      ]));
+    }
+    if (!hit() && !stopFlag) sources = sources.concat(await webSources(req));
     return sources.filter((s) => s.title);
   }
 
@@ -644,6 +730,12 @@
     if (result.status !== 'oluşturuldu' && !stopFlag) {
       try { sources = sources.concat(await externalSources(req)); }
       catch (e) { warnings.push('Dış arama yapılamadı'); }
+      if (req.isbn?.valid && !sources.some((s) => (s.from === 'milli' || s.from === 'tokat' || s.from === 'yayinevi') && s.isbn === req.isbn.i13)) {
+        warnings.push('ISBN Türkiye Ajansı e-Devlet ile kapalı; numara KAŞİF ve TO-KAT ISBN alanında arandı');
+      }
+      if (req.publisher && !MM.publisherQuery(req.publisher, req.title || 'kitap')) {
+        warnings.push('Bu yayınevinin sitesi için açık arama adresi yok');
+      }
       result = MM.assess(req, sources, { asgari: setting('asgari') });
     }
     result.warnings = [...warnings, ...(result.warnings || [])];
@@ -681,7 +773,10 @@
       const report = await kvGet(kReport()) || [];
       const fps = new Set(await kvGet(kFps()) || []);
       const school = await schoolDir();
-      say(`${items.length} seçili talep aranacak. Tüm liste indirilmez.`);
+      say(`${items.length} seçili talep aranacak. Yayınevi sitesi, KAŞİF ve TO-KAT bakılır.`);
+      const made = [];
+      let tekrar = 0;
+      let miss = 0;
       let n = 0;
       for (const item of items) {
         if (stopFlag) break;
@@ -695,11 +790,14 @@
           if (e.auth) throw e;
           row = { status: 'doğrulanamadı', title: req.title, isbn: '', corrections: [], warnings: [e.message], file: '' };
         }
+        if (row.status === 'tekrar') tekrar += 1;
+        else if (row.status !== 'oluşturuldu') miss += 1;
         if (row.status === 'oluşturuldu') {
           state.seq += 1;
           const file = MM.fileName(state.seq, row.title);
           row.file = file;
           row.seq = state.seq;
+          made.push([String(state.seq), row.isbn || '', row.title || '']);
           const part = state.part;
           const bucket = memory.get(part) || [];
           bucket.push({ name: file, data: row.xml });
@@ -731,22 +829,26 @@
       }
       await kvSet(kReport(), report);
       const csv = MM.csvDocument(report);
+      const createdDoc = MM.createdCsv(made);
+      const createdLines = made.map((r) => `${r[0]}. ${r[1] || 'ISBN yok'} · ${r[2] || ''}`).join('\n');
+      const headline = `${items.length} seçildi, ${made.length} oluşturuldu, ${tekrar} tekrar, ${miss} doğrulanamadı.`;
       if (school) {
         await writeText(school, '_rapor.csv', csv, 'text/csv');
+        await writeText(school, '_olusan.csv', createdDoc, 'text/csv');
         for (const [part, names] of Object.entries(state.files || {})) {
           if (names.length) await zipPart(school, part, names);
         }
       } else if (memory.size) {
         for (const [part, files] of memory) {
-          downloadBlob(MM.zipStore([...files, { name: '_rapor.csv', data: csv }]), `${MM.schoolSlug(wsLabel())}-${partName(part)}.zip`, 'application/zip');
+          downloadBlob(MM.zipStore([...files, { name: '_rapor.csv', data: csv }, { name: '_olusan.csv', data: createdDoc }]), `${MM.schoolSlug(wsLabel())}-${partName(part)}.zip`, 'application/zip');
         }
       } else {
         downloadBlob(new TextEncoder().encode(csv), `${MM.schoolSlug(wsLabel())}-_rapor.csv`, 'text/csv');
+        downloadBlob(new TextEncoder().encode(createdDoc), `${MM.schoolSlug(wsLabel())}-_olusan.csv`, 'text/csv');
       }
-      const doneNow = items.length;
-      say(stopFlag
-        ? 'Durdu. İşaretli satırlar durduğu yerden sürer; tüm listeye dokunulmaz.'
-        : `${doneNow} seçili talep tarandı. Siteye yazılmadı.`);
+      say((stopFlag ? 'Durdu. İşaretli satırlar kaldığı yerden sürer.\n' : '')
+        + headline
+        + (createdLines ? `\n\nOluşan eserler:\n${createdLines}\n\nAynı liste klasörde _olusan.csv` : ''));
     } catch (e) {
       say(e.auth ? 'Oturum doldu. Yeniden girip seçili satırlarla devam edin.' : `Durdu: ${e.message}`);
     } finally {

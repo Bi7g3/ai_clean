@@ -160,3 +160,50 @@ test('alanlar artan sırada ve tek kayıt', () => {
   const c008 = (out.xml.match(/<controlfield tag="008">([^<]*)<\/controlfield>/) || [])[1];
   assert.equal(c008[24], 'd');
 });
+
+test('TO-KAT, KAŞİF ve yayınevi sayfası kayda çevrilir', () => {
+  const tokat = M.parseTokat(`
+    <td class="result_headers">Materyal Türü:</td><td>Kitap</td></tr>
+    <tr><td class="result_headers">Başlık:</td><td><a href="x">Raspberry Pi ile Linux</a>/ Özgür Koca</td></tr>
+    <tr><td class="result_headers">Yazar:</td><td><a href="x">Koca, Özgür.</a></td></tr>
+    <tr><td class="result_headers">ISBN:</td><td><a href="x">9786257811729</a></td></tr>
+    <tr><td class="result_headers">Yayın Yılı:</td><td>2020</td></tr>
+    <tr><td class="result_headers">Bası:</td><td>1. Baskı: Eylül 2020</td></tr>
+    <tr><td class="result_headers">Dil:</td><td>Türkçe</td></tr>`);
+  assert.equal(tokat.length, 1);
+  assert.equal(tokat[0].from, 'tokat');
+  assert.equal(tokat[0].title, 'Raspberry Pi ile Linux');
+  assert.equal(tokat[0].isbn, '9786257811729');
+  assert.equal(tokat[0].year, 2020);
+  assert.equal(tokat[0].edition, 1);
+  assert.equal(tokat[0].authors[0].name, 'Koca, Özgür');
+
+  const kasif = M.parseKasif({ d: [{
+    ArananKelime: 'Çalıkuşu /',
+    YazLstEach: [{ yazaradi: 'Güntekin, Reşat Nuri' }],
+    YayinYeri: 'İstanbul : İnkılap Kitabevi, 1939',
+    YayinTarihi: '1939',
+  }] });
+  assert.equal(kasif[0].from, 'milli');
+  assert.equal(kasif[0].title, 'Çalıkuşu');
+  assert.equal(kasif[0].publisher, 'İnkılap Kitabevi');
+  assert.equal(kasif[0].year, 1939);
+
+  const pubs = M.parsePublisherPage(
+    '<span class="product-title">Mülk ve Hukuk</span><div class="product-item__author">Mesut Kulan</div>',
+    'Timaş Yayınları');
+  assert.equal(pubs[0].title, 'Mülk ve Hukuk');
+  assert.equal(pubs[0].authors[0].name, 'Mesut Kulan');
+  assert.equal(pubs[0].from, 'yayinevi');
+  assert.equal(M.publisherQuery('Beyan Yayınları', 'Safahat').includes('beyanyayinlari.com'), true);
+  assert.equal(M.publisherQuery('Beyanname Yayınları', 'Safahat'), '');
+  assert.equal(M.publisherQuery('Diyanet', 'Kuran'), '');
+});
+
+test('oluşan eser raporu yalnız ISBN ve eser adını tutar', () => {
+  const csv = M.createdCsv([['1', '9786257811729', 'Raspberry Pi'], ['2', '', 'ISBN siz kitap']]);
+  assert.match(csv, /sıra;ISBN;eser adı/);
+  assert.match(csv, /1;9786257811729;Raspberry Pi/);
+  assert.match(csv, /2;;ISBN siz kitap/);
+  assert.equal(csv.includes('talep'), false);
+});

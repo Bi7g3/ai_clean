@@ -1,11 +1,17 @@
 {
   "manifest_version": 3,
   "name": "Moto Moto – Yeni Katalog MARC",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Yeni katalog taleplerini okur; doğrulanabilenler için MARC21 XML üretir ve seçtiğiniz klasöre 50'şer kaydeder. Siteye yazmaz.",
   "host_permissions": [
     "https://www.googleapis.com/*",
-    "https://openlibrary.org/*"
+    "https://openlibrary.org/*",
+    "https://kasif.mkutup.gov.tr/*",
+    "https://dijital-kutuphane.mkutup.gov.tr/*",
+    "https://toplukatalog.tr/*",
+    "https://www.toplukatalog.gov.tr/*",
+    "https://timas.com.tr/*",
+    "https://www.beyanyayinlari.com/*"
   ],
   "background": {
     "service_worker": "arka.js"

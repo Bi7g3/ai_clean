@@ -1,4 +1,4 @@
-MOTO MOTO — KATALOG TALEPLERİ MARC (sürüm 1.1) — KURULUM VE KULLANIM
+MOTO MOTO — KATALOG TALEPLERİ MARC (sürüm 1.2) — KURULUM VE KULLANIM
 
 Bu eklenti okulkutuphaneleri.meb.gov.tr Katalog Talepleri tablosunda çalışır.
 Listedeki talepleri okur, Koha ve açık bibliyografik kaynaklarda arar, MARC21 XML
@@ -43,9 +43,11 @@ KULLANIM
      parca02/ …
      _rapor.csv
 
-   Her XML tek kitap, tek <record>. Rapor sütunları: sıra, talep no, ISBN,
-   başlık, durum, yapılan düzeltmeler, uyarılar.
+   Her XML tek kitap, tek <record>. _rapor.csv bütün satırları tutar:
+   sıra, talep no, ISBN, başlık, durum, yapılan düzeltmeler, uyarılar.
    Durum: oluşturuldu, tekrar, doğrulanamadı.
+   _olusan.csv yalnız oluşan eserleri tutar: sıra, ISBN, eser adı.
+   Panelde de "50 seçildi, 20 oluşturuldu" diye bu liste yazılır.
 
 ------------------------------------------------------------
 NEYİ KAYIT SAYAR
@@ -73,9 +75,18 @@ yazılır ve raporda belirtilir. Kitap adı uydurulmaz.
 ------------------------------------------------------------
 DIŞ ARAMA
 ------------------------------------------------------------
-Koha (sitenin kendi araması) yetmezse kitabın adı, yazarı, ISBN'i ve
-yayınevi Open Library ile Google Books'a sorulur. Okul, kullanıcı veya
-talep numarası gitmez. Bu arama çalışmazsa yalnız Koha sonucu kullanılır.
+Koha (sitenin kendi araması) yetmezse sırayla bakılır:
+
+1. Tanımlı yayınevi sitesi (Timaş, Beyan). Başka yayınevi varsa raporda
+   "açık arama adresi yok" yazar; künye uydurulmaz.
+2. Millî Kütüphane KAŞİF. ISBN varsa ISBN alanında, yoksa eser adında.
+3. TO-KAT (toplukatalog.tr). Aynı şekilde ISBN veya eser adı.
+4. Millî Kütüphane dijital kataloğu.
+5. Bunlar yetmezse Open Library ve Google Books.
+
+ISBN Türkiye Ajansı'nın kendi ekranı e-Devlet şifresi ister. Eklenti oraya
+giriş yapmaz. Numara, ajans kaydının açık yüzü olan KAŞİF ve TO-KAT ISBN
+alanında aranır. Okul, kullanıcı veya talep numarası bu adreslere gitmez.
 
 ------------------------------------------------------------
 DİKKAT
