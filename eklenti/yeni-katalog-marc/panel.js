@@ -14,6 +14,7 @@
   const SET_KEY = 'moto-marc-ayar';
 
   let last = null;
+  let pageItems = [];
   let running = false;
   let stopFlag = false;
   let ws = null;
@@ -50,6 +51,7 @@
         if (/^(accept|content-type|authorization)$/i.test(k)) headers[k] = r.headers[k];
       }
       last = { method: r.method, url: r.url, headers, body: typeof body === 'string' ? body : '{}' };
+      this.addEventListener('load', () => rememberPage(this));
       if (!running) {
         try {
           const hit = findWorkspace(filterKey(last.body));
@@ -60,6 +62,63 @@
     }
     return origSend.apply(this, arguments);
   };
+
+  const origFetch = window.fetch;
+  window.fetch = function (input, init) {
+    const url = typeof input === 'string' ? input : (input && input.url) || '';
+    const pending = origFetch.apply(this, arguments);
+    if (isList(url)) {
+      pending.then((res) => {
+        res.clone().json().then((j) => {
+          const items = j.items || j.data?.items;
+          if (Array.isArray(items)) holdPage(items);
+        }).catch(() => {});
+      }).catch(() => {});
+    }
+    return pending;
+  };
+
+  function holdPage(items) {
+    pageItems = items;
+    if (!running) say(`Bu sayfada ${items.length} talep var. Yalnızca işaretledikleriniz aranır.`);
+    refresh();
+  }
+  function rememberPage(xhr) {
+    if (xhr.status !== 200) return;
+    try {
+      const j = JSON.parse(xhr.responseText || '');
+      const items = j.items || j.data?.items;
+      if (Array.isArray(items)) holdPage(items);
+    } catch { /* liste değil */ }
+  }
+
+  function selectedItems() {
+    const head = document.querySelector('thead input.row-checkbox');
+    const table = head && head.closest('table');
+    const rows = [...(table ? table.querySelectorAll('tbody tr') : document.querySelectorAll('table tbody tr'))];
+    if (!pageItems.length) return { error: 'Sayfayı bir kez yenileyin. Tablo görününce satırları işaretleyin.' };
+    if (rows.length && rows.length !== pageItems.length) return { error: 'Tablo ile listedeki sayfa uyuşmuyor. Sayfayı yenileyip yeniden işaretleyin.' };
+    const items = [];
+    rows.forEach((tr, i) => {
+      const box = tr.querySelector('input.row-checkbox');
+      if (box && box.checked && pageItems[i]) items.push(pageItems[i]);
+    });
+    if (!items.length) return { error: 'Seçili satır yok. 20 işaretlerseniz 20, 50 işaretlerseniz 50 talep aranır.' };
+    return { items };
+  }
+
+  function ensureWorkspace() {
+    if (ws && registry()[ws]) return;
+    const key = last ? filterKey(last.body) : 'secim';
+    let name = findWorkspace(key);
+    if (!name) {
+      name = 'moto-marc-secim';
+      const r = registry();
+      r[name] = { key, label: labelOf(last && last.body) || 'Seçilen talepler' };
+      saveRegistry(r);
+    }
+    useWorkspace(name);
+  }
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   function setAuth(value) {
@@ -601,6 +660,101 @@
     return result;
   }
 
+  async function produceSelected() {
+    const picked = selectedItems();
+    if (picked.error) return say(picked.error);
+    ensureWorkspace();
+    return exclusive(() => produceItems(picked.items));
+  }
+
+  async function produceItems(items) {
+    running = true;
+    stopFlag = false;
+    refresh();
+    const memory = new Map();
+    let state = await kvGet(kState()) || { seq: 0, part: 1, partCount: 0, files: {} };
+    state.files ||= {};
+    state.seq = state.seq || 0;
+    state.part = state.part || 1;
+    state.partCount = state.partCount || 0;
+    try {
+      const report = await kvGet(kReport()) || [];
+      const fps = new Set(await kvGet(kFps()) || []);
+      const school = await schoolDir();
+      say(`${items.length} seçili talep aranacak. Tüm liste indirilmez.`);
+      let n = 0;
+      for (const item of items) {
+        if (stopFlag) break;
+        n += 1;
+        const req = MM.normalizeRequest(item);
+        const id = req.id || String(n);
+        say(`${n} / ${items.length} · ${req.title || id}`);
+        let row;
+        try { row = await one(req, state, fps); }
+        catch (e) {
+          if (e.auth) throw e;
+          row = { status: 'doğrulanamadı', title: req.title, isbn: '', corrections: [], warnings: [e.message], file: '' };
+        }
+        if (row.status === 'oluşturuldu') {
+          state.seq += 1;
+          const file = MM.fileName(state.seq, row.title);
+          row.file = file;
+          row.seq = state.seq;
+          const part = state.part;
+          const bucket = memory.get(part) || [];
+          bucket.push({ name: file, data: row.xml });
+          memory.set(part, bucket);
+          state.files[part] = [...(state.files[part] || []), file];
+          if (school) {
+            const partDir = await school.getDirectoryHandle(partName(part), { create: true });
+            await writeText(partDir, file, row.xml, 'application/xml');
+          }
+          await kvSet('fp:' + row.fingerprint, { file, ws, title: row.title });
+          fps.add(row.fingerprint);
+          await kvSet(kFps(), [...fps]);
+          state.partCount += 1;
+          if (state.partCount >= PART_SIZE) {
+            if (school) await zipPart(school, part, state.files[part]);
+            else downloadBlob(MM.zipStore(memory.get(part)), `${MM.schoolSlug(wsLabel())}-${partName(part)}.zip`, 'application/zip');
+            memory.delete(part);
+            state.part += 1;
+            state.partCount = 0;
+          }
+        }
+        const line = [row.seq || '', id, row.isbn || '', row.title || '', row.status, (row.corrections || []).join(' | '), (row.warnings || []).join(' | ')];
+        const at = report.findIndex((r) => String(r[1]) === id);
+        if (at >= 0) report[at] = line;
+        else report.push(line);
+        if (req.id) await kvSet(kDone(req.id), { status: row.status, file: row.file || '', fingerprint: row.fingerprint || '' });
+        await kvSet(kState(), state);
+        await sleep(150);
+      }
+      await kvSet(kReport(), report);
+      const csv = MM.csvDocument(report);
+      if (school) {
+        await writeText(school, '_rapor.csv', csv, 'text/csv');
+        for (const [part, names] of Object.entries(state.files || {})) {
+          if (names.length) await zipPart(school, part, names);
+        }
+      } else if (memory.size) {
+        for (const [part, files] of memory) {
+          downloadBlob(MM.zipStore([...files, { name: '_rapor.csv', data: csv }]), `${MM.schoolSlug(wsLabel())}-${partName(part)}.zip`, 'application/zip');
+        }
+      } else {
+        downloadBlob(new TextEncoder().encode(csv), `${MM.schoolSlug(wsLabel())}-_rapor.csv`, 'text/csv');
+      }
+      const doneNow = items.length;
+      say(stopFlag
+        ? 'Durdu. İşaretli satırlar durduğu yerden sürer; tüm listeye dokunulmaz.'
+        : `${doneNow} seçili talep tarandı. Siteye yazılmadı.`);
+    } catch (e) {
+      say(e.auth ? 'Oturum doldu. Yeniden girip seçili satırlarla devam edin.' : `Durdu: ${e.message}`);
+    } finally {
+      running = false;
+      refresh();
+    }
+  }
+
   async function retryMisses() {
     const ids = await kvGet(kIds()) || [];
     for (const id of ids) {
@@ -613,15 +767,13 @@
 
   async function refresh() {
     if (!ui) return;
-    ui.school.textContent = wsLabel() || 'Liste henüz seçilmedi';
-    const state = ws ? await kvGet(kState()).catch(() => null) : null;
-    const totals = state?.done ? await countDone().catch(() => null) : null;
-    ui.count.textContent = totals
-      ? `${totals.made + totals.dup + totals.miss + totals.left} talep · oluşan ${totals.made} · tekrar ${totals.dup} · doğrulanamayan ${totals.miss}`
-      : (state ? 'Liste alınıyor' : (last ? 'Liste yakalandı, henüz alınmadı' : 'Talep sekmesine tıklayın'));
-    ui.load.disabled = running || !last;
-    ui.next.disabled = running || !state?.done;
-    ui.all.disabled = running || !state?.done;
+    ui.school.textContent = 'Yalnızca işaretli satırlar';
+    const marked = pageItems.length ? selectedItems() : { items: [] };
+    const markedCount = marked.items ? marked.items.length : 0;
+    ui.count.textContent = pageItems.length
+      ? `Bu sayfada ${pageItems.length} talep · işaretli ${markedCount}`
+      : 'Sayfayı yenileyin, sonra satırları işaretleyin';
+    ui.next.disabled = running;
     ui.stop.disabled = !running;
     ui.asgari.checked = !!setting('asgari');
     ui.folder.textContent = dirHandle ? 'Klasör hazır' : 'Klasör seç';
@@ -651,23 +803,18 @@
         .opt { display: flex; gap: 6px; align-items: flex-start; margin: 8px 0; }
       </style>
       <div class="panel" data-k="panel">
-        <h2>Yeni katalog MARC</h2>
+        <h2>Katalog talepleri MARC</h2>
         <p class="muted" data-k="school"></p>
         <p class="muted" data-k="count"></p>
         <div class="row">
           <button class="b" data-k="folder" type="button">Klasör seç</button>
-          <button class="b" data-k="load" type="button">Listeyi al</button>
-        </div>
-        <div class="row">
-          <button class="b go" data-k="next" type="button">Sonraki 50 üret</button>
-          <button class="b" data-k="all" type="button">Kalanı üret</button>
+          <button class="b go" data-k="next" type="button">Seçilenleri üret</button>
           <button class="b" data-k="stop" type="button">Durdur</button>
         </div>
         <label class="opt"><input type="checkbox" data-k="asgari"> Doğrulanamayanı listedeki bilgilerle oluştur (asgari kayıt)</label>
-        <p class="msg" data-k="msg">Siteye yazılmaz. XML, seçtiğiniz klasöre 50'şer dosya olarak iner.</p>
+        <p class="msg" data-k="msg">Tüm liste indirilmez. Tabloda işaretlediğiniz kadar talep aranır.</p>
         <div class="row">
-          <button class="b" data-k="retry" type="button">Doğrulanamayanları yeniden dene</button>
-          <button class="b" data-k="wipe" type="button">Bu listenin kaydını sil</button>
+          <button class="b" data-k="wipe" type="button">Üretim kaydını sil</button>
         </div>
       </div>
       <button class="tab" data-k="tab" type="button">MARC</button>`;
@@ -675,26 +822,25 @@
     const q = (k) => root.querySelector(`[data-k="${k}"]`);
     ui = {
       panel: q('panel'), school: q('school'), count: q('count'), msg: q('msg'),
-      folder: q('folder'), load: q('load'), next: q('next'), all: q('all'), stop: q('stop'),
-      asgari: q('asgari'),
+      folder: q('folder'), next: q('next'), stop: q('stop'), asgari: q('asgari'),
     };
     q('tab').onclick = () => ui.panel.classList.toggle('open');
     q('folder').onclick = async () => {
       try {
         await pickDir();
-        say('Klasör seçildi. XML dosyaları oraya yazılacak.');
+        say('Klasör hazır. Tabloda satırları işaretleyip "Seçilenleri üret"e basın.');
       } catch (e) {
         if (e?.name !== 'AbortError') say('Klasör açılamadı. Klasör yokken üretim ZIP indirir.');
       }
       refresh();
     };
-    q('load').onclick = () => loadList();
-    q('next').onclick = () => exclusive(() => produce(PART_SIZE));
-    q('all').onclick = () => exclusive(() => produce(0));
+    q('next').onclick = () => produceSelected();
     q('stop').onclick = () => { stopFlag = true; say('Durduruluyor…'); };
     q('asgari').onchange = () => saveSetting('asgari', q('asgari').checked);
-    q('retry').onclick = () => { if (!running) retryMisses(); };
-    q('wipe').onclick = () => exclusive(async () => {
+    document.addEventListener('change', (e) => {
+      if (e.target && e.target.matches && e.target.matches('input.row-checkbox')) refresh();
+    }, true);
+    q('wipe').onclick = () => { ensureWorkspace(); exclusive(async () => {
       if (!confirm(`"${wsLabel()}" listesinin ilerleme kaydı silinsin mi? Klasördeki dosyalar durur.`)) return;
       await clearWorkspace();
       const r = registry();
@@ -702,9 +848,9 @@
       saveRegistry(r);
       ws = null;
       try { sessionStorage.removeItem(TAB_KEY); } catch { /* yok */ }
-      say('Bu listenin kaydı silindi.');
+      say('Üretim kaydı silindi. Klasördeki dosyalar durur.');
       refresh();
-    });
+    }); };
     kvGet('dir').then((h) => { dirHandle = h || null; refresh(); }).catch(() => refresh());
   }
 
