@@ -4,7 +4,7 @@
 
   // Ekip sürümü (ekip-derle.sh true yapar): dış kaynaklar (Millî Kütüphane, Kitapyurdu) yok.
   const TEAM = true;
-  const SURUM = '1.62'; // derle.sh manifest ile aynı mı diye bakar
+  const SURUM = '1.63'; // derle.sh manifest ile aynı mı diye bakar
   const LIST_PATH = '/api/KatalogTalepleri/GetList/ByDynamic';
   const PAGE_SIZE = 50;          // sitenin sunduğu en büyük sayfa boyutu
   const DELAY_MS = 100;          // liste sayfaları arası bekleme
@@ -666,6 +666,13 @@
     pace.calmUntil = Date.now() + 60000;
   }
   // Her 16 talepte bir hız ölçülür: gerçekten hızlandıysa 2 artır, yavaşladıysa 2 azalt.
+  function remainLabel(minutes) {
+    const min = Math.max(1, Math.ceil(minutes));
+    if (min < 90) return min + ' dk';
+    const h = Math.floor(min / 60);
+    const m = min % 60;
+    return m ? h + ' saat ' + m + ' dk' : h + ' saat';
+  }
   function paceDone() {
     if (!pace.on) return;
     pace.winDone += 1;
@@ -891,17 +898,20 @@
       }
       verdict = judge(title, publisher, items, req);
     }
+    let qi = 0;
     for (const [operator, value] of queries(title, publisher)) {
       if (stopFlag) break;
-      for (let page = 0; page < 3; page++) {
+      // Tam adın ilk sorguları birkaç sayfa okunur. Kısa parça sorguları tek sayfadır; yoksa süre şişer.
+      const maxPage = qi++ < 2 || String(value).length >= 12 ? 3 : 1;
+      for (let page = 0; page < maxPage; page++) {
         const j = await catalogWithRetry(operator, value, page);
         if (j.count > 1500) break; // çok genel sorgu
         add(j.items);
         verdict = judge(title, publisher, items, req);
         if (page + 1 >= j.pages) break;
       }
-      // Yayınevi tutan bir aday bulunduysa daha genel sorgulara geçme.
-      if (verdict.settled || (verdict.hasNear && operator === 'contains')) break;
+      // Kesin ya da yazım farkı bulunduysa daha genel sorgulara geçme.
+      if (verdict.settled || verdict.level <= 1 || (verdict.hasNear && operator === 'contains')) break;
     }
     return verdict;
   }
@@ -1246,6 +1256,13 @@
         todo = cand.map((m) => rowById.get(String(m[0])));
       }
       if (!todo.length) { await exportMatches(rows); return; }
+      if (sistem && mode !== 'koha' && mode !== 'rescan' && !limit && todo.length > SISTEM_BATCH) {
+        const later = todo.slice(SISTEM_BATCH);
+        todo = todo.slice(0, SISTEM_BATCH);
+        await parkLater(state, later);
+        const keep = new Set(todo.map((r) => String(r[0])));
+        rows = rows.filter((r) => keep.has(String(r[0])) || done.has('m5:' + r[0]));
+      }
       if (limit) todo = todo.slice(0, limit); // "Sonraki 30": henüz eşleştirilmemiş ilk 30
       const started = Date.now();
       let n = 0, next = 0;
@@ -1296,8 +1313,9 @@
           await saveMatch(matchRow(id, title, publisher, label, v, fromKoha));
           n += 1;
           paceDone();
-          const left = Math.ceil(((Date.now() - started) / n) * (todo.length - n) / 60000);
-          if (!stopFlag) say(`${mode === 'koha' ? 'Koha · ' : ''}Eşleştirme ${n} / ${todo.length} · kalan yaklaşık ${left} dk · aynı anda ${pace.limit} talep${pace.troubles ? ` · ${pace.troubles} kez yavaşladı` : ''}`);
+          const leftMin = ((Date.now() - started) / n) * (todo.length - n) / 60000;
+          const left = n < 30 ? 'ölçülüyor' : remainLabel(leftMin);
+          if (!stopFlag) say(`${mode === 'koha' ? 'Koha · ' : ''}Eşleştirme ${n} / ${todo.length}${sistem ? ' · bu dilim' : ''} · kalan ${left} · aynı anda ${pace.limit} talep${pace.troubles ? ` · ${pace.troubles} kez yavaşladı` : ''}`);
         }
       };
       paceReset();
@@ -1545,8 +1563,23 @@
     state.wave = (state.wave || 1) + 1;
     state.waveOpen = false;
     state.done = false;
-    state.more = false;
+    const ahead = (await waveIds(state.wave + 1)).size > 0;
+    state.more = !!state.more || ahead;
     await putState(state);
+  }
+  async function parkLater(state, later) {
+    let wave = state.wave || 1;
+    let n = 0;
+    await tx(['meta'], 'readwrite', (t) => {
+      for (const r of later) {
+        if (n === 0) wave += 1;
+        t.objectStore('meta').put(wave, 'wv:' + r[0]);
+        n += 1;
+        if (n >= SISTEM_BATCH) n = 0;
+      }
+      state.more = true;
+      t.objectStore('meta').put(state, 'state');
+    });
   }
   async function unboundKesin(wave) {
     const ids = await waveIds(wave);
@@ -1603,13 +1636,17 @@
           const keys = await readStore('rows', 'getAllKeys');
           state.wave = 1;
           state.waveOpen = true;
-          state.more = false;
+          state.more = keys.length > SISTEM_BATCH;
           state.done = true;
           await tx(['meta'], 'readwrite', (t) => {
-            for (const key of keys) t.objectStore('meta').put(1, 'wv:' + key);
+            let w = 1, n = 0;
+            for (const key of keys) {
+              t.objectStore('meta').put(w, 'wv:' + key);
+              if (++n >= SISTEM_BATCH) { w += 1; n = 0; }
+            }
             t.objectStore('meta').put(state, 'state');
           });
-          return say('Mevcut liste duruyor. Onayda bir seferde 5000 kesin talep bağlanır; kalanı sonraki onayda gelir.');
+          return say(`Mevcut liste ${SISTEM_BATCH}'lik dilimlere bölündü. Önce ilk dilim karşılaştırılır; süre bütün listeye göre hesaplanmaz.`);
         }
         await clearAll();
         state = null;
@@ -1621,11 +1658,12 @@
       const known = new Set((await readStore('rows', 'getAllKeys')).map(String));
       let added = (await waveIds(state.wave)).size;
       if (added >= SISTEM_BATCH) {
+        const ahead = (await waveIds(state.wave + 1)).size > 0;
         state.waveOpen = true;
         state.done = true;
-        if (state.more !== false) state.more = true;
+        state.more = ahead || !!state.more;
         await putState(state);
-        return say(`Dilimin ${state.wave} zaten ${added} talep. Karşılaştırılıyor.`);
+        return say(`Dilimin ${state.wave}: ${Math.min(added, SISTEM_BATCH)} talep. Karşılaştırma yalnız bu dilim için.`);
       }
       let size = 100;
       let withId = true;
@@ -2654,26 +2692,29 @@
       try { rows = await readStore('rows', 'getAll'); } catch { rows = []; }
       const state = await getState().catch(() => null);
       const schoolAt = state?.kendi === 1 ? 17 : 1;
-      const schools = new Set(rows.map((r) => r[schoolAt]).filter(Boolean));
+      let schools = new Set();
       let bound = 0, pending = 0, compared = 0, wave = new Set();
       try {
         const keys = await readStore('meta', 'getAllKeys', IDBKeyRange.bound('b:', 'b:\uffff'));
         const vals = await readStore('meta', 'getAll', IDBKeyRange.bound('b:', 'b:\uffff'));
         const doneIds = new Set(keys.map((k) => String(k).slice(2)));
-        bound = vals.filter((b) => /^Bağlandı/.test(String(b?.[4] || ''))).length;
+        if (state?.kendi === 1 && state.wave) wave = await waveIds(state.wave);
+        const inWave = (id) => !wave.size || wave.has(String(id));
+        bound = vals.filter((b, i) => inWave(String(keys[i]).slice(2)) && /^Bağlandı/.test(String(b?.[4] || ''))).length;
         if (state?.kendi === 1) {
           const ms = await readStore('meta', 'getAll', matchRange());
-          if (state.wave) wave = await waveIds(state.wave);
-          const inWave = (id) => !wave.size || wave.has(String(id));
           compared = ms.filter((m) => inWave(m[0])).length;
           pending = ms.filter((m) => inWave(m[0]) && (m[3] === 'Kesin' || m[3] === 'Kontrol: yazım farkı') && m[9] && !doneIds.has(String(m[0]))).length;
         } else pending = Math.max(0, rows.length - keys.length);
+        const pool = wave.size ? rows.filter((r) => wave.has(String(r[0]))) : rows;
+        schools = new Set(pool.map((r) => r[schoolAt]).filter(Boolean));
       } catch { /* depo yok */ }
       const batchRows = wave.size ? rows.filter((r) => wave.has(String(r[0]))).length : rows.length;
       const left = state?.kendi === 1 ? Math.max(0, batchRows - compared) : 0;
-      ui.sTotal.textContent = rows.length;
+      const shown = wave.size ? batchRows : rows.length;
+      ui.sTotal.textContent = shown;
       ui.sDone.textContent = bound;
-      ui.sBar.style.width = rows.length ? (100 * bound) / rows.length + '%' : '0';
+      ui.sBar.style.width = shown ? (100 * Math.min(bound, shown)) / shown + '%' : '0';
       ui.sChips.innerHTML = rows.length
         ? (state?.wave ? `<span class="chip"><b>${state.wave}</b>. dilim</span>` : '')
           + `<span class="chip"><b>${schools.size}</b> kütüphane</span>`

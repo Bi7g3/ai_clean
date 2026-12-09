@@ -22,8 +22,8 @@ function grab(name) {
   throw new Error(name + ' kapanmadı');
 }
 
-const fn = new Function('fold', `${grab('libraryOf')}\n${grab('sameLibrary')}\n${grab('liveLibraryOk')}\n${grab('plainTitle')}\n${grab('stemWord')}\nreturn { libraryOf, sameLibrary, liveLibraryOk, plainTitle, stemWord };`);
-const { libraryOf, sameLibrary, liveLibraryOk, plainTitle, stemWord } = fn(fold);
+const fn = new Function('fold', `${grab('libraryOf')}\n${grab('sameLibrary')}\n${grab('liveLibraryOk')}\n${grab('plainTitle')}\n${grab('stemWord')}\n${grab('remainLabel')}\nreturn { libraryOf, sameLibrary, liveLibraryOk, plainTitle, stemWord, remainLabel };`);
+const { libraryOf, sameLibrary, liveLibraryOk, plainTitle, stemWord, remainLabel } = fn(fold);
 
 test('kütüphane adı ve kimliği okunur', () => {
   assert.deepEqual(libraryOf({ kutuphaneAdi: '  Atatürk İlkokulu  ', kutuphaneId: 42 }), { name: 'Atatürk İlkokulu', id: '42' });
@@ -54,6 +54,12 @@ test('da/de eki arama köküne iner', () => {
   assert.equal(stemWord('İstanbuldan'), 'İstanbul');
   assert.equal(stemWord('Ada'), '');
   assert.equal(stemWord('Çınar'), '');
+});
+
+test('uzun süre saat olarak yazılır', () => {
+  assert.equal(remainLabel(35), '35 dk');
+  assert.equal(remainLabel(90), '1 saat 30 dk');
+  assert.equal(remainLabel(120), '2 saat');
 });
 
 test('sistem dilimi 5000 taleptir', () => {
