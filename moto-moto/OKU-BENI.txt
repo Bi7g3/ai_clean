@@ -1,4 +1,4 @@
-MOTO MOTO — KATALOG TALEPLERİ EKLENTİSİ (sürüm 1.61) — KURULUM VE KULLANIM
+MOTO MOTO — KATALOG TALEPLERİ EKLENTİSİ (sürüm 1.62) — KURULUM VE KULLANIM
 
 Bu eklenti okulkutuphaneleri.meb.gov.tr Katalog Talepleri sayfasında çalışır.
 Talepleri Excel'e alır, veritabanında ve Koha'da arar, yalnız sizin seçip
@@ -14,7 +14,7 @@ KURULUM (bir kez)
 3. Sağ üstte "Geliştirici modu"nu açın.
 4. "Paketlenmemiş öğe yükle" düğmesine basın, çıkardığınız klasörü seçin
    (içinde manifest.json olan klasör).
-5. Kartta "Moto Moto – Katalog Talepleri 1.61" görünmeli.
+5. Kartta "Moto Moto – Katalog Talepleri 1.62" görünmeli.
 
 Yeni sürüm gelirse: klasördeki dosyaları yenileriyle değiştirin,
 chrome://extensions sayfasında karttaki ↻ düğmesine basın, siteyi yenileyin.
@@ -37,16 +37,17 @@ panel onunla açılır.
 
 Diğer düğmeler panelin altındaki "Diğer işlemler" içinde; genelde gerekmez.
 
-TÜM SİSTEM (1.61): "Tüm sistem" okul okul aramaz ve sitenin "Katalogda hazır"
-menüsüne bakmaz. Bütün Beklemede talepleri kendisi alır (sayfa başı 100, site
-kabul etmezse 50). Sonra her talebi katalogla karşılaştırır: ISBN, eser adı,
+TÜM SİSTEM (1.62): "Tüm sistem" okul okul aramaz ve sitenin "Katalogda hazır"
+menüsüne bakmaz. Bekleyen talepleri 5000'lik dilimler halinde alır (sayfa başı
+100, site kabul etmezse 50). O dilimi katalogla karşılaştırır: ISBN, eser adı,
 yayınevi, basım yılı ve basım sayısı. Aramada ? ! ve kesme işareti silinir
 ("Çınar Adanada" ile "Çınar Adana'da" aynı sayılır). "da/de" eki düşürülür ve
 eksik harf için kısa parça da aranır. Eksik harf Kesin olmaz; "Kontrol: yazım
-farkı"nda kalır, siz seçerseniz bağlanır. Onayda "Hepsini seç" görünen
-kütüphanesi yazılı satırları işaretler (en çok 200). Bağlama yalnız o talebin
-kütüphanesine gider. Kütüphane adı boşsa veya son kontrolde uyuşmuyorsa satır
-atlanır. Eski hazır listesi duruyorsa eklenti onu silip yeniden almayı sorar.
+farkı"nda kalır. Onay ekranı açılınca bu dilimdeki Kesin satırların hepsi
+seçilidir (en çok 5000). Bağla deyince hepsi, her biri kendi kütüphanesine,
+toplu yazılır. Kütüphane adı boşsa veya son kontrolde uyuşmuyorsa satır atlanır.
+Bu dilimin Kesin talepleri bitince sonraki 5000 kendiliğinden alınır. Eski hazır
+listesi duruyorsa eklenti onu silip ilk 5000'i yeniden almayı sorar.
 
 YEREL KATALOG (1.58'den itibaren): eklentinin içinde bütün katalog var
 (katalog.tsv.gz, ≈1,5 milyon kayıt). İlk "Eşleştir"de bu bilgisayarın tarayıcısına

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Moto Moto – Katalog Talepleri",
-  "version": "1.61",
+  "version": "1.62",
   "description": "Katalog taleplerini Excel’e aktarır, katalog ve Koha ile eşleştirir; yalnız onay ekranında seçip onaylananları bağlar.",
   "content_scripts": [
     {

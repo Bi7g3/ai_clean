@@ -56,6 +56,11 @@ test('da/de eki arama köküne iner', () => {
   assert.equal(stemWord('Çınar'), '');
 });
 
+test('sistem dilimi 5000 taleptir', () => {
+  assert.match(src, /const SISTEM_BATCH = 5000/);
+  assert.match(src, /const SISTEM_GROUP_MAX = SISTEM_BATCH/);
+});
+
 test('talep kaydı okul alanı döndürmezse grup doğrulaması geçerli kalır', () => {
   assert.equal(liveLibraryOk('Atatürk İlkokulu', '1', { talepDurumu: 1 }), true);
   assert.equal(liveLibraryOk('Atatürk İlkokulu', '1', { kutuphaneAdi: 'Başka Okul', kutuphaneId: '8' }), false);

@@ -4,7 +4,7 @@
 
   // Ekip sürümü (ekip-derle.sh true yapar): dış kaynaklar (Millî Kütüphane, Kitapyurdu) yok.
   const TEAM = true;
-  const SURUM = '1.61'; // derle.sh manifest ile aynı mı diye bakar
+  const SURUM = '1.62'; // derle.sh manifest ile aynı mı diye bakar
   const LIST_PATH = '/api/KatalogTalepleri/GetList/ByDynamic';
   const PAGE_SIZE = 50;          // sitenin sunduğu en büyük sayfa boyutu
   const DELAY_MS = 100;          // liste sayfaları arası bekleme
@@ -12,7 +12,8 @@
   const DB_NAME = 'talep-aktar';
   const SISTEM_DB = 'talep-aktar-sistem';
   const SISTEM_KEY = 'sistem-hazir';
-  const SISTEM_GROUP_MAX = 200; // tek onayda bağlanan üst sınır (aynı katalog kaydının okulları)
+  const SISTEM_BATCH = 5000; // bir dilimde alınan, karşılaştırılan ve onaylanan talep
+  const SISTEM_GROUP_MAX = SISTEM_BATCH; // aynı dilimin kesin eşleşenleri tek onayda bağlanır
 
   // ---- Sayfanın kendi liste isteğini hatırla (oturum başlığı yalnız bellekte tutulur) ----
   let last = null; // { url, headers, body }
@@ -1214,6 +1215,10 @@
       if (mode !== 'koha' && await ensureLocal()) { try { await syncLocal(); } catch { /* güncellenemedi: yerel kopyayla sürer */ } }
       if (stopFlag) return say('Duraklatıldı. Yeniden basınca kaldığı yerden sürer.');
       let rows = await readStore('rows', 'getAll');
+      if (sistem && state.wave) {
+        const ids = await waveIds(state.wave);
+        if (ids.size) rows = rows.filter((r) => ids.has(String(r[0])));
+      }
       if (!sistem && rows.length > MATCH_LIMIT) return say(`Listede ${rows.length} talep var. Tek okula daraltıp yeniden aktarın (en çok ${MATCH_LIMIT}).`);
       // Koha'sı yapılamamış satırlar yeniden denenir.
       const rowById = new Map(rows.map((r) => [String(r[0]), r]));
@@ -1517,6 +1522,46 @@
     return true;
   }
   const groupKey = (katalogId, anahtar) => JSON.stringify([String(katalogId || ''), String(anahtar || '')]);
+  async function waveIds(wave) {
+    const keys = await readStore('meta', 'getAllKeys', IDBKeyRange.bound('wv:', 'wv:\uffff'));
+    const vals = await readStore('meta', 'getAll', IDBKeyRange.bound('wv:', 'wv:\uffff'));
+    const ids = new Set();
+    keys.forEach((k, i) => { if (vals[i] === wave) ids.add(String(k).slice(3)); });
+    return ids;
+  }
+  async function saveWave(items, state) {
+    return tx(['rows', 'meta'], 'readwrite', (t) => {
+      for (const item of items) {
+        const id = String(item.id ?? item.Id ?? '');
+        if (!id) continue;
+        t.objectStore('rows').put(toRow(item), id);
+        t.objectStore('meta').put(state.wave, 'wv:' + id);
+      }
+      t.objectStore('meta').put(state, 'state');
+    });
+  }
+  const putState = (state) => tx(['meta'], 'readwrite', (t) => t.objectStore('meta').put(state, 'state'));
+  async function advanceWave(state) {
+    state.wave = (state.wave || 1) + 1;
+    state.waveOpen = false;
+    state.done = false;
+    state.more = false;
+    await putState(state);
+  }
+  async function unboundKesin(wave) {
+    const ids = await waveIds(wave);
+    if (!ids.size) return 0;
+    const tried = new Set((await readStore('meta', 'getAllKeys', IDBKeyRange.bound('b:', 'b:\uffff'))).map((k) => String(k).slice(2)));
+    const rows = new Map((await readStore('rows', 'getAll')).map((r) => [String(r[0]), r]));
+    let n = 0;
+    for (const m of await readStore('meta', 'getAll', matchRange())) {
+      const id = String(m[0]);
+      const row = rows.get(id);
+      if (!ids.has(id) || tried.has(id) || !row || !row[17]) continue;
+      if (m[3] === 'Kesin' && m[9]) n += 1;
+    }
+    return n;
+  }
   async function openSystem() {
     const r = registry();
     r[SISTEM_DB] = { key: SISTEM_KEY, label: 'Tüm sistem · kendi karşılaştırması' };
@@ -1528,11 +1573,17 @@
     if (running) return;
     if (!last) return say('Önce Katalog Talepleri sayfasında bir sekmeye tıklayın (oturum için). Okul aramanız gerekmez.');
     try { await openSystem(); } catch (e) { return say(e.message); }
-    const before = await getState().catch(() => null);
-    if (!before?.done || before.kendi !== 1) await exclusive(runSystemHere);
-    if (stopFlag) return;
-    const after = await getState().catch(() => null);
-    if (after?.done && after.kendi === 1) return exclusive(() => match(0, 'sistem'));
+    for (;;) {
+      const before = await getState().catch(() => null);
+      if (!(before?.kendi === 1 && before.waveOpen)) await exclusive(runSystemHere);
+      if (stopFlag) return;
+      const after = await getState().catch(() => null);
+      if (!after?.waveOpen || after.kendi !== 1) return;
+      await exclusive(() => match(0, 'sistem'));
+      if (stopFlag) return;
+      const step = await reviewSystem();
+      if (step !== 'next') return;
+    }
   }
   async function runSystemHere() {
     running = true;
@@ -1541,52 +1592,104 @@
     try {
       let state = await getState();
       if (state && state.kendi !== 1) {
-        if (!confirm('Bu liste sitenin "Katalogda hazır" menüsünden alınmış. Silinip bütün bekleyen talepler alınıp eklenti kendisi karşılaştırsın mı? Sitedeki bağlar geri açılmaz.')) {
+        if (!confirm('Bu liste sitenin "Katalogda hazır" menüsünden alınmış. Silinip talepler 5000\'lik dilimler halinde alınıp eklenti kendisi karşılaştırsın mı? Sitedeki bağlar geri açılmaz.')) {
           return say('Liste duruyor.');
         }
         await clearAll();
         state = null;
       }
-      if (state?.done && state.kendi === 1) {
-        if (!confirm('Bekleyen talepler daha önce alınmış. Silinip yeniden alınıp karşılaştırılsın mı?')) {
-          return say('Liste duruyor. Karşılaştırma için "Tüm sistem"e yeniden basın; bitmiş listeyse onay ekranına geçin.');
+      if (state?.kendi === 1 && state.done && !state.wave) {
+        if (!confirm('Kayıtlar artık 5000\'lik dilimler halinde alınacak. Mevcut liste silinip ilk 5000 yeniden alınsın mı? Sitedeki bağlar durur.')) {
+          const keys = await readStore('rows', 'getAllKeys');
+          state.wave = 1;
+          state.waveOpen = true;
+          state.more = false;
+          state.done = true;
+          await tx(['meta'], 'readwrite', (t) => {
+            for (const key of keys) t.objectStore('meta').put(1, 'wv:' + key);
+            t.objectStore('meta').put(state, 'state');
+          });
+          return say('Mevcut liste duruyor. Onayda bir seferde 5000 kesin talep bağlanır; kalanı sonraki onayda gelir.');
         }
         await clearAll();
         state = null;
       }
-      if (!state) state = { key: SISTEM_KEY, mode: 'sistem', kendi: 1, next: 0, pages: null, count: null, done: false, body: 'beklemede' };
+      if (state?.waveOpen) return;
+      if (!state || state.kendi !== 1) state = { key: SISTEM_KEY, mode: 'sistem', kendi: 1, wave: 1, waveOpen: false, more: false, done: false };
+      state.mode = 'sistem';
+      state.kendi = 1;
+      const known = new Set((await readStore('rows', 'getAllKeys')).map(String));
+      let added = (await waveIds(state.wave)).size;
+      if (added >= SISTEM_BATCH) {
+        state.waveOpen = true;
+        state.done = true;
+        if (state.more !== false) state.more = true;
+        await putState(state);
+        return say(`Dilimin ${state.wave} zaten ${added} talep. Karşılaştırılıyor.`);
+      }
       let size = 100;
       let withId = true;
-      while (!stopFlag) {
+      let page = 0;
+      while (!stopFlag && added < SISTEM_BATCH) {
         const body = { sort: [{ field: 'TalepTarihi', dir: 'asc' }], filter: { field: 'TalepDurumu', operator: 'eq', value: '1' } };
         if (withId) body.sort.push({ field: 'Id', dir: 'asc' });
         let j;
         try {
-          j = await api('POST', `/api/KatalogTalepleri/GetList/ByDynamic?PageIndex=${state.next}&PageSize=${size}`, body);
+          j = await api('POST', `/api/KatalogTalepleri/GetList/ByDynamic?PageIndex=${page}&PageSize=${size}`, body);
         } catch (e) {
           const msg = e.message || '';
-          if (withId && state.next === 0) { withId = false; continue; }
+          if (withId && page === 0) { withId = false; continue; }
           if (size > 50 && /^Sunucu (400|500)/.test(msg)) { size = 50; continue; }
           throw e;
         }
         const items = j?.items || j?.Items || [];
         if (!Array.isArray(items)) throw new Error('Talep listesi beklenen biçimde gelmedi');
-        state.pages = j.pages || j.Pages || 0;
+        const pages = j.pages || j.Pages || 0;
         state.count = j.count ?? j.Count ?? state.count;
-        state.next += 1;
-        state.done = state.next >= state.pages || items.length === 0;
-        state.kendi = 1;
-        state.mode = 'sistem';
-        await savePage(items, state);
-        const named = items.filter((it) => libraryOf(it).name).length;
-        say(`Talepler ${state.next} / ${state.pages || '?'} · ${await rowCount()} kayıt · bu sayfada kütüphanesi yazılı ${named}`);
-        if (state.done) break;
+        const fresh = [];
+        for (const it of items) {
+          const id = String(it?.id ?? it?.Id ?? '');
+          if (!id || known.has(id)) continue;
+          fresh.push(it);
+        }
+        const take = fresh.slice(0, SISTEM_BATCH - added);
+        if (take.length) {
+          for (const it of take) known.add(String(it.id ?? it.Id));
+          added += take.length;
+          await saveWave(take, state);
+        }
+        const listDone = items.length === 0 || (pages > 0 ? page + 1 >= pages : items.length < size);
+        say(`Dilimin ${state.wave}: ${added} / ${SISTEM_BATCH} talep · sayfa ${page + 1} / ${pages || '?'}`);
+        if (added >= SISTEM_BATCH) {
+          state.more = take.length < fresh.length || !listDone;
+          break;
+        }
+        if (listDone) {
+          state.more = false;
+          break;
+        }
+        page += 1;
         await sleep(DELAY_MS);
       }
-      if (!state.done) return say('Duraklatıldı. "Tüm sistem" ile kaldığı yerden sürer. Liste bitmeden karşılaştırma başlamaz.');
-      const n = await rowCount();
-      const schools = new Set((await readStore('rows', 'getAll')).map((r) => r[17]).filter(Boolean));
-      say(`Talepler alındı: ${n} bekleyen talep, ${schools.size} kütüphane. Şimdi katalogla karşılaştırılacak. Hazır menüsü kullanılmıyor.`);
+      if (stopFlag) {
+        state.waveOpen = false;
+        state.done = false;
+        await putState(state);
+        return say('Duraklatıldı. "Tüm sistem" bu dilimi 5000\'e tamamlar. Yarım dilim bağlanmaz.');
+      }
+      if (!added) {
+        state.waveOpen = false;
+        state.done = true;
+        state.more = false;
+        await putState(state);
+        return say('Bekleyen yeni talep kalmadı.');
+      }
+      state.waveOpen = true;
+      state.done = true;
+      await putState(state);
+      const ids = await waveIds(state.wave);
+      const schools = new Set((await readStore('rows', 'getAll')).filter((r) => ids.has(String(r[0])) && r[17]).map((r) => r[17]));
+      say(`Dilimin ${state.wave}: ${added} talep, ${schools.size} kütüphane. Katalogla karşılaştırılacak. Hazır menüsü kullanılmıyor.`);
     } catch (e) {
       say(e.auth
         ? 'Oturum süresi doldu. Sayfayı yenileyin, sonra "Tüm sistem" ile sürdürün.'
@@ -1601,19 +1704,28 @@
     if (running) return;
     if (!last) return say('Önce Katalog Talepleri sayfasında bir sekmeye tıklayın.');
     const state = await getState();
-    if (!state || state.mode !== 'sistem' || !state.done || state.kendi !== 1) return say('Önce "Tüm sistem" ile bekleyen talepleri alıp karşılaştırmayı bitirin. Katalogda hazır menüsü kullanılmıyor.');
+    if (!state || state.mode !== 'sistem' || !state.done || state.kendi !== 1 || !state.waveOpen) return say('Önce "Tüm sistem" ile bu dilimin 5000 talebini alıp karşılaştırmayı bitirin.');
+    const inWave = state.wave ? await waveIds(state.wave) : new Set();
     const tried = new Set((await readStore('meta', 'getAllKeys', IDBKeyRange.bound('b:', 'b:\uffff'))).map((k) => String(k).slice(2)));
     const byId = new Map((await readStore('rows', 'getAll')).map((r) => [String(r[0]), r]));
     const allViews = [];
     for (const m of await readStore('meta', 'getAll', matchRange())) {
       const r = byId.get(String(m[0]));
       if (!r || tried.has(String(m[0])) || !m[9]) continue;
+      if (inWave.size && !inWave.has(String(m[0]))) continue;
       if (m[3] !== 'Kesin' && m[3] !== 'Kontrol: yazım farkı') continue;
       const anahtar = `${m[6] ?? ''}|${m[7] ?? ''}`;
       allViews.push([m[0], r[17] || '', r[18] || '', m[9], m[4] || '', m[5] || '', m[8] || '', m[6] ?? '', m[7] ?? '',
         r[3] || m[1] || '', r[5] || m[2] || '', r[1] || '', r[6] ?? '', r[7] ?? '', m[3], anahtar]);
     }
-    if (!allViews.length) return say('Kesin ya da yazım farkı eşleşmesi yok. Karşılaştırma bitmemişse "Tüm sistem" ile sürdürün.');
+    if (!allViews.length) {
+      if (state.more) {
+        say(`Bu dilimde bağlanacak eşleşme yok. Sonraki ${SISTEM_BATCH} alınıyor.`);
+        await advanceWave(state);
+        return 'next';
+      }
+      return say('Kesin ya da yazım farkı eşleşmesi yok.');
+    }
     let klass = 'Kesin';
     document.getElementById('talep-onay')?.remove();
     const host = document.createElement('div');
@@ -1656,7 +1768,7 @@
       :host([data-mode=dark]) .gh small,:host([data-mode=dark]) .school small,:host([data-mode=dark]) .cnt{color:#8f99a3}
     </style>
     <div class="back"><div class="box">
-      <header class="top"><div class="ttl"><b>Tüm sistem · kendi karşılaştırması</b><small>Eklenti bekleyen talepleri kendisi katalogla karşılaştırdı. Katalogda hazır menüsü kullanılmadı. Her satır yalnız yazılan kütüphaneye bağlanır.</small></div>
+      <header class="top"><div class="ttl"><b>Tüm sistem · kendi karşılaştırması</b><small data-k="sub"></small></div>
         <button class="hb" data-k="close">Kapat</button></header>
       <div class="find">
         <button class="bar on" data-k="kesin" type="button">Kesin</button>
@@ -1690,6 +1802,10 @@
       el.yazi.textContent = `Yazım farkı (${yaziN})`;
       el.kesin.classList.toggle('on', klass === 'Kesin');
       el.yazi.classList.toggle('on', klass !== 'Kesin');
+      el.sub.textContent = state.more
+        ? `Dilimin ${state.wave || 1}. Kesinlerin hepsi seçili. Onaylanınca sonraki ${SISTEM_BATCH} alınır. Her satır yalnız yazılan kütüphaneye bağlanır.`
+        : `Dilimin ${state.wave || 1}. Kesinlerin hepsi seçili. Bu son dilim. Her satır yalnız yazılan kütüphaneye bağlanır.`;
+      el.go.textContent = chosen.size ? `${chosen.size} talebi bağla` : 'Seçilen okullara bağla';
       el.all.textContent = ready.length > SISTEM_GROUP_MAX ? `Hepsini seç (ilk ${SISTEM_GROUP_MAX})` : `Hepsini seç (${ready.length})`;
       el.count.innerHTML = chosen.size
         ? `<b>${chosen.size}</b> talep · <b>${schools.size}</b> kütüphane · en çok ${SISTEM_GROUP_MAX}`
@@ -1773,13 +1889,30 @@
     };
     el.none.onclick = () => { chosen.clear(); draw(); };
     el.close.onclick = () => host.remove();
-    el.go.onclick = () => {
+    el.go.onclick = async () => {
       const picked = [...chosen.values()];
       host.remove();
-      exclusive(() => bindSystem(picked));
+      const done = await exclusive(() => bindSystem(picked));
+      if (done) await afterSystemBind();
     };
+    for (const r of allViews) {
+      if (r[14] === 'Kesin' && r[1] && r[3] && chosen.size < SISTEM_BATCH) chosen.set(String(r[0]), r);
+    }
     document.body.appendChild(host);
     draw();
+  }
+  async function afterSystemBind() {
+    const st = await getState().catch(() => null);
+    if (!st || st.kendi !== 1 || !st.wave) return;
+    const left = await unboundKesin(st.wave);
+    if (left > 0) {
+      say(`Bu dilimde ${left} kesin talep duruyor. Hepsi bağlanınca sonraki ${SISTEM_BATCH} alınır.`);
+      return reviewSystem();
+    }
+    if (!st.more) return say('Bu dilim bitti. Bekleyen başka talep kalmadı.');
+    say(`Dilimin ${st.wave} onaylandı. Sonraki ${SISTEM_BATCH} alınıyor.`);
+    await advanceWave(st);
+    return runSystem();
   }
 
   async function pool(items, n, fn) {
@@ -1797,7 +1930,8 @@
     const preview = uniqueSchools.slice(0, 25).map((s) => '· ' + s).join('\n');
     const more = uniqueSchools.length > 25 ? `\n· ve ${uniqueSchools.length - 25} kütüphane daha` : '';
     if (!confirm(`${picked.length} talep, ${uniqueSchools.length} kütüphane.\n\nHer talep yalnız kendi kütüphanesine bağlanır. Listede olmayan okula yazılmaz.\nAdı son kontrolde uyuşmayan satır atlanır.\nMateryali olmayan okullara sitenin kendi işlemi nüsha açar.\n\n${preview}${more}\n\nDevam edilsin mi?`)) {
-      return say('Vazgeçildi. Hiçbir talep bağlanmadı.');
+      say('Vazgeçildi. Hiçbir talep bağlanmadı.');
+      return false;
     }
     running = true;
     stopFlag = false;
@@ -1860,8 +1994,10 @@
       const bound = report.filter((r) => /^Bağlandı/.test(r[4])).length;
       const skipped = report.filter((r) => /^Atlandı|^UYARI/.test(r[4])).length;
       say(`Bitti: ${bound} talep kendi kütüphanesine bağlandı${skipped ? `, ${skipped} satır atlandı veya uyarıldı` : ''}. ${report.slice(0, 8).map((r) => `${r[1]}: ${r[4]}`).join(' | ')}`);
+      return !stopFlag;
     } catch (e) {
       say(`Durdu: ${e.message}. Bağlanmayan satırlar listede kalır. Okul adı uyuşmayanlar yazılmadı.`);
+      return false;
     } finally {
       running = false;
       refresh();
@@ -1885,7 +2021,11 @@
 
 
   async function review() {
-    if (isSystemWs()) return reviewSystem();
+    if (isSystemWs()) {
+      const step = await reviewSystem();
+      if (step === 'next') return runSystem();
+      return;
+    }
     if (running) return;
     if (!ws) return say('Önce okulu seçin: panelin üstündeki listeden ya da okul adını arayıp "Beklemede"ye tıklayarak.');
     if (!last) return say('Önce sayfada bir sekmeye (ör. Beklemede) tıklayın.');
@@ -2515,7 +2655,7 @@
       const state = await getState().catch(() => null);
       const schoolAt = state?.kendi === 1 ? 17 : 1;
       const schools = new Set(rows.map((r) => r[schoolAt]).filter(Boolean));
-      let bound = 0, pending = 0, compared = 0;
+      let bound = 0, pending = 0, compared = 0, wave = new Set();
       try {
         const keys = await readStore('meta', 'getAllKeys', IDBKeyRange.bound('b:', 'b:\uffff'));
         const vals = await readStore('meta', 'getAll', IDBKeyRange.bound('b:', 'b:\uffff'));
@@ -2523,16 +2663,20 @@
         bound = vals.filter((b) => /^Bağlandı/.test(String(b?.[4] || ''))).length;
         if (state?.kendi === 1) {
           const ms = await readStore('meta', 'getAll', matchRange());
-          compared = ms.length;
-          pending = ms.filter((m) => (m[3] === 'Kesin' || m[3] === 'Kontrol: yazım farkı') && m[9] && !doneIds.has(String(m[0]))).length;
+          if (state.wave) wave = await waveIds(state.wave);
+          const inWave = (id) => !wave.size || wave.has(String(id));
+          compared = ms.filter((m) => inWave(m[0])).length;
+          pending = ms.filter((m) => inWave(m[0]) && (m[3] === 'Kesin' || m[3] === 'Kontrol: yazım farkı') && m[9] && !doneIds.has(String(m[0]))).length;
         } else pending = Math.max(0, rows.length - keys.length);
       } catch { /* depo yok */ }
-      const left = state?.kendi === 1 ? Math.max(0, rows.length - compared) : 0;
+      const batchRows = wave.size ? rows.filter((r) => wave.has(String(r[0]))).length : rows.length;
+      const left = state?.kendi === 1 ? Math.max(0, batchRows - compared) : 0;
       ui.sTotal.textContent = rows.length;
       ui.sDone.textContent = bound;
       ui.sBar.style.width = rows.length ? (100 * bound) / rows.length + '%' : '0';
       ui.sChips.innerHTML = rows.length
-        ? `<span class="chip"><b>${schools.size}</b> kütüphane</span>`
+        ? (state?.wave ? `<span class="chip"><b>${state.wave}</b>. dilim</span>` : '')
+          + `<span class="chip"><b>${schools.size}</b> kütüphane</span>`
           + (left ? `<span class="chip dim"><b>${left}</b> karşılaştırılacak</span>` : '')
           + (pending ? `<span class="chip go"><b>${pending}</b> onay bekliyor</span>` : '')
           + (bound ? `<span class="chip"><b>${bound}</b> bağlandı</span>` : '')
@@ -3410,7 +3554,7 @@
         <div class="track" data-k="track" hidden><i data-k="bar"></i></div>
         <p class="msg" data-k="msg">Okul adını arayıp "Beklemede"ye tıklayın, sonra adımları sırayla izleyin. Talepler yalnız 3. adımda, sizin onayınızla değişir.</p>
         <button class="big main" data-k="all"><span>1</span><div><b data-k="allText">Talepleri al</b><small>Önce okulu arayıp "Beklemede"ye tıklayın</small></div></button>
-        <button class="big out" data-k="system"><span>☰</span><div><b data-k="systemText">Tüm sistem</b><small>Bekleyen talepleri eklenti kendisi karşılaştırır. Hazır menüsü kullanılmaz.</small></div></button>
+        <button class="big out" data-k="system"><span>☰</span><div><b data-k="systemText">Tüm sistem</b><small>5000 talep alır, kesinlerin hepsini seçer. Onaydan sonra sonraki 5000.</small></div></button>
         <button class="big out" data-k="match" title="Önce veritabanında, sonra bulunamayanlar Koha'da${TEAM ? '' : ', sonra Millî Kütüphane ve Kitapyurdu\'nda'}"><span>2</span><div>Eşleştir<small>Kitapları arar, hiçbir şeyi değiştirmez</small></div></button>
         <button class="big danger" data-k="bind"><span>3</span><div>Onayla ve bağla<small>Siz seçersiniz, bağlamadan önce sorar</small></div></button>
         <details class="more">
