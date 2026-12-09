@@ -1,0 +1,103 @@
+MOTO MOTO — KATALOG TALEPLERİ MARC (sürüm 1.3.1) — KURULUM VE KULLANIM
+
+Bu eklenti okulkutuphaneleri.meb.gov.tr Katalog Talepleri tablosunda çalışır.
+Listedeki talepleri okur, Koha ve açık bibliyografik kaynaklarda arar, MARC21 XML
+Kataloglama Talimatı'na uyan kayıtları üretir. Dosyalar sizin seçtiğiniz klasöre,
+en fazla 50 XML'lik parçalar halinde yazılır. Siz bu dosyaları otomasyona kendiniz
+içe aktarırsınız.
+
+Eklenti siteye katalog kaydı yazmaz, talep tamamlamaz, ad veya ISBN değiştirmez.
+Okul ve kişi bilgisi dosyaların içine yazılmaz. Dosya adında kitabın başlığı olur.
+
+------------------------------------------------------------
+KURULUM (bir kez)
+------------------------------------------------------------
+1. Bu klasörü olduğu yerde tutun. Chrome eklentiyi buradan çalıştırır.
+2. Chrome'da adres çubuğuna chrome://extensions yazın.
+3. Sağ üstte "Geliştirici modu"nu açın.
+4. "Paketlenmemiş öğe yükle" düğmesine basın, içinde manifest.json olan
+   bu klasörü seçin.
+5. Kartta "Moto Moto – Yeni Katalog MARC" görünmeli.
+6. Katalog talepleri sayfasını yenileyin.
+
+Yeni sürüm gelirse dosyaları değiştirin, chrome://extensions kartındaki
+↻ düğmesine basın, siteyi yenileyin.
+
+------------------------------------------------------------
+KULLANIM
+------------------------------------------------------------
+1. Katalog Talepleri sayfasını açın. İstediğiniz sekmeyi (örneğin Beklemede)
+   seçin ki tablo yüklensin.
+2. Sağ altta "MARC" düğmesine basın.
+3. "Klasör seç" ile boş bir klasör verin. XML dosyaları onun içine yazılır.
+   Klasör vermezseniz parça ZIP olarak indirilir.
+4. "Tümünü üret", açık sekmedeki bütün talepleri arar. Beklemede 218121 ise
+   218121 talep sırayla gider. İş 50 kayıtta durmaz. XML dosyaları yine en fazla
+   50'lik parçalara yazılır; parça dolunca parca02, parca03 diye devam eder.
+   Durdurursanız aynı düğme kaldığı sayfadan sürer.
+   Yalnız işaretlediğiniz satırlar için "Seçilenleri üret" durur.
+5. Doğrulanamayan talep XML olmaz; raporda "doğrulanamadı" yazar.
+6. Klasör düzeni:
+
+   OkulAdi/
+     parca01/001_baslik.xml … en fazla 50 dosya
+     parca01.zip
+     parca02/ …
+     _rapor.csv
+
+   Her XML tek kitap, tek <record>. _rapor.csv bütün satırları tutar:
+   sıra, talep no, ISBN, başlık, durum, yapılan düzeltmeler, uyarılar.
+   Durum: oluşturuldu, tekrar, doğrulanamadı.
+   _olusan.csv yalnız oluşan eserleri tutar: sıra, ISBN, eser adı.
+   Panelde de "50 seçildi, 20 oluşturuldu" diye bu liste yazılır.
+
+------------------------------------------------------------
+NEYİ KAYIT SAYAR
+------------------------------------------------------------
+Bir talebin XML'i ancak şu halde yazılır:
+
+- Kitap adı Koha, Google Books veya Open Library kaydıyla tutuyor
+  (ya da ISBN ile birlikte yazar veya yayınevi tuttuğu için ad düzeltiliyor) ve
+- Ad, yazar, ISBN, yayınevi, yıldan en az üçü tutarlı.
+
+Tutmuyorsa kayıt uydurulmaz. "Doğrulanamayanı listedeki bilgilerle oluştur"
+kutusunu açarsanız, adı ve yayınevi olan talep asgari kayıt olur; raporda
+"asgari kayıt" yazar. Dewey numarası kaynakta yoksa türe göre atanır ve
+uyarıya geçilir. Emin olmadığınız dosyayı içe aktarmayın.
+
+Talepteki yıl ve baskı esastır. Kaynak başka yıl gösterse de, ISBN o yılı
+imkânsız kılmıyorsa talepteki yıl yazılır.
+Aynı eser, ISBN, baskı ve yıl daha önce üretildiyse veya otomasyon
+kataloğunda aynı baskı varsa yeniden XML yazılmaz; raporda "tekrar" olur.
+Aynı ISBN'in farklı yılı ayrı kayıttır.
+
+Setin öteki ciltleri kaynakta tek tek doğrulanamazsa yalnız bulunan kitap
+yazılır ve raporda belirtilir. Kitap adı uydurulmaz.
+
+------------------------------------------------------------
+DIŞ ARAMA
+------------------------------------------------------------
+Koha (sitenin kendi araması) yetmezse sırayla bakılır:
+
+1. Tanımlı yayınevi sitesi (Timaş, Beyan). Başka yayınevi varsa raporda
+   "açık arama adresi yok" yazar; künye uydurulmaz.
+2. Millî Kütüphane KAŞİF. ISBN varsa ISBN alanında, yoksa eser adında.
+3. TO-KAT (toplukatalog.tr). Aynı şekilde ISBN veya eser adı.
+4. Millî Kütüphane dijital kataloğu.
+5. Bunlar yetmezse Open Library ve Google Books.
+
+ISBN Türkiye Ajansı'nın kendi ekranı e-Devlet şifresi ister. Eklenti oraya
+giriş yapmaz. Numara, ajans kaydının açık yüzü olan KAŞİF ve TO-KAT ISBN
+alanında aranır. Okul, kullanıcı veya talep numarası bu adreslere gitmez.
+
+------------------------------------------------------------
+DİKKAT
+------------------------------------------------------------
+- "Bu listenin kaydını sil" o süzgünün ilerleme kaydını siler. Klasördeki
+  dosyalar durur. Başka okullar etkilenmez.
+- "Sunucu 500" sitenin kendi hatasıdır. Eklenti aynı isteği yeniden dener ve
+  sıradaki talebe geçer. İş bitmiş sayılmaz.
+- Chrome penceresini kapatmayın; bilgisayar uyumasın.
+- Oturum dolarsa siteye yeniden girip sekmeye tıklayın, devam edin.
+- Üretilen XML'i içe aktarmak sizin işinizdir. Yanlış künye size aittir;
+  uyarı sütununu okumadan yüklemeyin.
