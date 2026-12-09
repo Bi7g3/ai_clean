@@ -1,4 +1,4 @@
-MOTO MOTO — KATALOG TALEPLERİ MARC (sürüm 1.3) — KURULUM VE KULLANIM
+MOTO MOTO — KATALOG TALEPLERİ MARC (sürüm 1.3.1) — KURULUM VE KULLANIM
 
 Bu eklenti okulkutuphaneleri.meb.gov.tr Katalog Talepleri tablosunda çalışır.
 Listedeki talepleri okur, Koha ve açık bibliyografik kaynaklarda arar, MARC21 XML
@@ -95,6 +95,8 @@ DİKKAT
 ------------------------------------------------------------
 - "Bu listenin kaydını sil" o süzgünün ilerleme kaydını siler. Klasördeki
   dosyalar durur. Başka okullar etkilenmez.
+- "Sunucu 500" sitenin kendi hatasıdır. Eklenti aynı isteği yeniden dener ve
+  sıradaki talebe geçer. İş bitmiş sayılmaz.
 - Chrome penceresini kapatmayın; bilgisayar uyumasın.
 - Oturum dolarsa siteye yeniden girip sekmeye tıklayın, devam edin.
 - Üretilen XML'i içe aktarmak sizin işinizdir. Yanlış künye size aittir;

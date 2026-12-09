@@ -186,14 +186,14 @@
   }
   async function api(method, path, body) {
     let renewed = false;
-    for (let attempt = 0; attempt < 3; attempt++) {
+    for (let attempt = 0; attempt < 2; attempt++) {
       try {
         return await apiOnce(method, path, body);
       } catch (e) {
         if (e.auth && !renewed && await refreshAuth()) { renewed = true; attempt--; continue; }
-        if (e.auth || (e.status && e.status < 500) || attempt === 2 || stopFlag) throw e;
-        say(`${e.message}. ${[5, 15, 30][attempt]} sn sonra yeniden deneniyor…`);
-        await sleep([5000, 15000, 30000][attempt]);
+        if (e.auth || (e.status && e.status < 500) || attempt === 1 || stopFlag) throw e;
+        say('Sunucu bu kayıtta 500 verdi. Bir kez daha denenecek, sonra sıradaki talebe geçilir.');
+        await sleep(1000);
       }
     }
   }
@@ -217,8 +217,8 @@
       catch (e) {
         if (e.auth && !renewed && await refreshAuth()) { renewed = true; attempt--; continue; }
         if (e.auth || attempt >= 4 || stopFlag) throw e;
-        say(`${e.message}. ${attempt * 5} sn sonra yeniden deneniyor…`);
-        await sleep(attempt * 5000);
+        say(`Liste sayfası sunucuda hata verdi (${e.message}). Yeniden isteniyor, iş durmadı.`);
+        await sleep(2000);
       }
     }
   }
@@ -790,16 +790,11 @@
         say(`Bu sekmedeki ${state.count || ''} talep daha önce tarandı. Baştan almak için "Üretim kaydını sil"e basın.`);
         return;
       }
-      let body = state.mode === 'all' && state.key === key && state.body ? state.body : null;
+      let body = state.mode === 'all' && state.key === key && state.next > 0 ? (last.body || state.body) : null;
       let pending = null;
       if (!body) {
-        body = sortedBody(last.body, true);
-        try { pending = await listRetry(0, body); }
-        catch (e) {
-          if (e.auth) throw e;
-          body = sortedBody(last.body, false);
-          pending = await listRetry(0, body);
-        }
+        body = last.body || '{}';
+        pending = await listRetry(0, body);
         const total = pending.count || pending.items.length;
         if (!confirm(`Bu sekmede ${total} talep var. Hepsi sırayla aranacak. Dosyalar 50'şer parçaya yazılır; iş 50 kayıtta durmaz. Başlasın mı?`)) return;
         state = { ...state, mode: 'all', key, body, next: 0, pages: pending.pages, count: total, finished: false };
