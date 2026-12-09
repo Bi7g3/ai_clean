@@ -1,4 +1,4 @@
-MOTO MOTO — KATALOG TALEPLERİ MARC (sürüm 1.2) — KURULUM VE KULLANIM
+MOTO MOTO — KATALOG TALEPLERİ MARC (sürüm 1.3) — KURULUM VE KULLANIM
 
 Bu eklenti okulkutuphaneleri.meb.gov.tr Katalog Talepleri tablosunda çalışır.
 Listedeki talepleri okur, Koha ve açık bibliyografik kaynaklarda arar, MARC21 XML
@@ -31,10 +31,12 @@ KULLANIM
 2. Sağ altta "MARC" düğmesine basın.
 3. "Klasör seç" ile boş bir klasör verin. XML dosyaları onun içine yazılır.
    Klasör vermezseniz parça ZIP olarak indirilir.
-4. Katalog Talepleri tablosunda işlemek istediğiniz satırların kutusunu işaretleyin.
-   20 satır işaretlerseniz 20 talep aranır, 50 işaretlerseniz 50. Tüm liste indirilmez.
-5. "Seçilenleri üret"e basın.
-   Doğrulanamayan talep XML olmaz; raporda "doğrulanamadı" yazar.
+4. "Tümünü üret", açık sekmedeki bütün talepleri arar. Beklemede 218121 ise
+   218121 talep sırayla gider. İş 50 kayıtta durmaz. XML dosyaları yine en fazla
+   50'lik parçalara yazılır; parça dolunca parca02, parca03 diye devam eder.
+   Durdurursanız aynı düğme kaldığı sayfadan sürer.
+   Yalnız işaretlediğiniz satırlar için "Seçilenleri üret" durur.
+5. Doğrulanamayan talep XML olmaz; raporda "doğrulanamadı" yazar.
 6. Klasör düzeni:
 
    OkulAdi/

@@ -15,6 +15,7 @@
 
   let last = null;
   let pageItems = [];
+  let pageCount = 0;
   let running = false;
   let stopFlag = false;
   let ws = null;
@@ -71,16 +72,19 @@
       pending.then((res) => {
         res.clone().json().then((j) => {
           const items = j.items || j.data?.items;
-          if (Array.isArray(items)) holdPage(items);
+          if (Array.isArray(items)) holdPage(items, j.count ?? j.data?.count);
         }).catch(() => {});
       }).catch(() => {});
     }
     return pending;
   };
 
-  function holdPage(items) {
+  function holdPage(items, count) {
     pageItems = items;
-    if (!running) say(`Bu sayfada ${items.length} talep var. Yalnızca işaretledikleriniz aranır.`);
+    if (Number(count) > 0) pageCount = Number(count);
+    if (!running) say(pageCount
+      ? `Bu süzgeçte ${pageCount} talep var. "Tümünü üret" hepsini arar; 50 kayıtta durmaz.`
+      : `Bu sayfada ${items.length} talep var.`);
     refresh();
   }
   function rememberPage(xhr) {
@@ -88,7 +92,7 @@
     try {
       const j = JSON.parse(xhr.responseText || '');
       const items = j.items || j.data?.items;
-      if (Array.isArray(items)) holdPage(items);
+      if (Array.isArray(items)) holdPage(items, j.count ?? j.data?.count);
     } catch { /* liste değil */ }
   }
 
@@ -752,6 +756,165 @@
     return result;
   }
 
+  function createdFromReport(report) {
+    return MM.createdCsv((report || []).filter((r) => r[4] === 'oluşturuldu').map((r) => [r[0], r[2], r[3]]));
+  }
+
+  async function produceAll() {
+    if (!last) return say('Sayfayı yenileyin. Sekme açılınca listenin tamamı yakalanır.');
+    ensureWorkspace();
+    return exclusive(() => runAll());
+  }
+
+  async function runAll() {
+    running = true;
+    stopFlag = false;
+    refresh();
+    const key = filterKey(last.body);
+    const memory = new Map();
+    let state = await kvGet(kState()) || { seq: 0, part: 1, partCount: 0, files: {} };
+    state.files ||= {};
+    state.seq = state.seq || 0;
+    state.part = state.part || 1;
+    state.partCount = state.partCount || 0;
+    let report = [];
+    let fps = new Set();
+    let school = null;
+    try {
+      if (state.mode === 'all' && state.key && state.key !== key) {
+        if (!confirm('Başka bir süzgecin kaydı duruyor. Silinip bu sekmenin tüm talepleri baştan aransın mı? Klasördeki dosyalar durur.')) return;
+        await clearWorkspace();
+        state = { seq: 0, part: 1, partCount: 0, files: {} };
+      }
+      if (state.mode === 'all' && state.key === key && state.finished) {
+        say(`Bu sekmedeki ${state.count || ''} talep daha önce tarandı. Baştan almak için "Üretim kaydını sil"e basın.`);
+        return;
+      }
+      let body = state.mode === 'all' && state.key === key && state.body ? state.body : null;
+      let pending = null;
+      if (!body) {
+        body = sortedBody(last.body, true);
+        try { pending = await listRetry(0, body); }
+        catch (e) {
+          if (e.auth) throw e;
+          body = sortedBody(last.body, false);
+          pending = await listRetry(0, body);
+        }
+        const total = pending.count || pending.items.length;
+        if (!confirm(`Bu sekmede ${total} talep var. Hepsi sırayla aranacak. Dosyalar 50'şer parçaya yazılır; iş 50 kayıtta durmaz. Başlasın mı?`)) return;
+        state = { ...state, mode: 'all', key, body, next: 0, pages: pending.pages, count: total, finished: false };
+      } else if (state.next > 0) {
+        const left = (state.count || 0) - state.next * PAGE_SIZE;
+        if (!confirm(`Kaldığı yer sayfa ${state.next + 1} / ${state.pages || '?'}. Kalan yaklaşık ${left > 0 ? left : 'talep'} sürdürülsün mü?`)) return;
+      }
+      report = await kvGet(kReport()) || [];
+      fps = new Set(await kvGet(kFps()) || []);
+      school = await schoolDir();
+      const atById = new Map(report.map((r, i) => [String(r[1]), i]));
+      let pageIndex = state.next || 0;
+      let looked = pageIndex * PAGE_SIZE;
+      say(`Tüm liste aranıyor. ${state.count || '?'} talep, 50 kayıtta durmaz.`);
+      while (!stopFlag) {
+        const j = pending || await listRetry(pageIndex, state.body);
+        pending = null;
+        state.pages = j.pages || state.pages;
+        state.count = j.count || state.count;
+        for (const item of j.items) {
+          if (stopFlag) break;
+          const req = MM.normalizeRequest(item);
+          const id = String(req.id || '');
+          looked += 1;
+          if (id) {
+            const done = await kvGet(kDone(id));
+            if (done && (done.status === 'oluşturuldu' || done.status === 'tekrar')) continue;
+          }
+          say(`Sayfa ${pageIndex + 1} / ${state.pages || '?'} · ${looked} / ${state.count || '?'}\n${req.title || id}`);
+          let row;
+          try { row = await one(req, state, fps); }
+          catch (e) {
+            if (e.auth) throw e;
+            row = { status: 'doğrulanamadı', title: req.title, isbn: '', corrections: [], warnings: [e.message], file: '' };
+          }
+          if (row.status === 'oluşturuldu') {
+            state.seq += 1;
+            const file = MM.fileName(state.seq, row.title);
+            row.file = file;
+            row.seq = state.seq;
+            const part = state.part;
+            const bucket = memory.get(part) || [];
+            bucket.push({ name: file, data: row.xml });
+            memory.set(part, bucket);
+            state.files[part] = [...(state.files[part] || []), file];
+            if (school) {
+              const partDir = await school.getDirectoryHandle(partName(part), { create: true });
+              await writeText(partDir, file, row.xml, 'application/xml');
+            }
+            await kvSet('fp:' + row.fingerprint, { file, ws, title: row.title });
+            fps.add(row.fingerprint);
+            await kvSet(kFps(), [...fps]);
+            state.partCount += 1;
+            if (state.partCount >= PART_SIZE) {
+              if (school) await zipPart(school, part, state.files[part]);
+              else downloadBlob(MM.zipStore(memory.get(part)), `${MM.schoolSlug(wsLabel())}-${partName(part)}.zip`, 'application/zip');
+              memory.delete(part);
+              state.part += 1;
+              state.partCount = 0;
+            }
+          }
+          const line = [row.seq || '', id, row.isbn || '', row.title || '', row.status, (row.corrections || []).join(' | '), (row.warnings || []).join(' | ')];
+          if (id && atById.has(id)) report[atById.get(id)] = line;
+          else {
+            if (id) atById.set(id, report.length);
+            report.push(line);
+          }
+          if (id) await kvSet(kDone(id), { status: row.status, file: row.file || '', fingerprint: row.fingerprint || '' });
+          await kvSet(kState(), state);
+          await sleep(150);
+        }
+        if (stopFlag) break;
+        pageIndex += 1;
+        state.next = pageIndex;
+        state.finished = pageIndex >= (state.pages || 1) || j.items.length === 0;
+        await kvSet(kState(), state);
+        await kvSet(kReport(), report);
+        if (school) {
+          await writeText(school, '_rapor.csv', MM.csvDocument(report), 'text/csv');
+          await writeText(school, '_olusan.csv', createdFromReport(report), 'text/csv');
+        }
+        if (state.finished) break;
+        await sleep(120);
+      }
+      await kvSet(kReport(), report);
+      const csv = MM.csvDocument(report);
+      const createdDoc = createdFromReport(report);
+      const created = report.filter((r) => r[4] === 'oluşturuldu');
+      const tekrar = report.filter((r) => r[4] === 'tekrar').length;
+      const miss = report.filter((r) => r[4] === 'doğrulanamadı').length;
+      const tail = created.slice(-15).map((r) => `${r[0]}. ${r[2] || 'ISBN yok'} · ${r[3] || ''}`).join('\n');
+      if (school) {
+        await writeText(school, '_rapor.csv', csv, 'text/csv');
+        await writeText(school, '_olusan.csv', createdDoc, 'text/csv');
+        for (const [part, names] of Object.entries(state.files || {})) {
+          if (names.length) await zipPart(school, part, names);
+        }
+      } else if (memory.size) {
+        for (const [part, files] of memory) {
+          downloadBlob(MM.zipStore([...files, { name: '_rapor.csv', data: csv }, { name: '_olusan.csv', data: createdDoc }]), `${MM.schoolSlug(wsLabel())}-${partName(part)}.zip`, 'application/zip');
+        }
+      } else {
+        downloadBlob(new TextEncoder().encode(createdDoc), `${MM.schoolSlug(wsLabel())}-_olusan.csv`, 'text/csv');
+      }
+      say((stopFlag ? `Durdu. Sayfa ${state.next + 1}. "Tümünü üret" kaldığı yerden sürer.\n` : `Bitti. ${state.count || report.length} talep tarandı.\n`)
+        + `${created.length} oluşturuldu, ${tekrar} tekrar, ${miss} doğrulanamadı.`
+        + (tail ? `\n\nSon oluşanlar:\n${tail}\n\nTamamı klasörde _olusan.csv` : ''));
+    } catch (e) {
+      say(e.auth ? 'Oturum doldu. Yeniden girip "Tümünü üret"e basın; kaldığı sayfadan sürer.' : `Durdu: ${e.message}`);
+    } finally {
+      running = false;
+      refresh();
+    }
+  }
+
   async function produceSelected() {
     const picked = selectedItems();
     if (picked.error) return say(picked.error);
@@ -869,12 +1032,13 @@
 
   async function refresh() {
     if (!ui) return;
-    ui.school.textContent = 'Yalnızca işaretli satırlar';
+    ui.school.textContent = 'Açık sekmenin tüm talepleri';
     const marked = pageItems.length ? selectedItems() : { items: [] };
     const markedCount = marked.items ? marked.items.length : 0;
-    ui.count.textContent = pageItems.length
-      ? `Bu sayfada ${pageItems.length} talep · işaretli ${markedCount}`
-      : 'Sayfayı yenileyin, sonra satırları işaretleyin';
+    ui.count.textContent = pageCount
+      ? `Süzgeçte ${pageCount} talep · bu sayfada ${pageItems.length} · işaretli ${markedCount}`
+      : (pageItems.length ? `Bu sayfada ${pageItems.length} talep` : 'Sayfayı yenileyin');
+    ui.all.disabled = running;
     ui.next.disabled = running;
     ui.stop.disabled = !running;
     ui.asgari.checked = !!setting('asgari');
@@ -910,11 +1074,14 @@
         <p class="muted" data-k="count"></p>
         <div class="row">
           <button class="b" data-k="folder" type="button">Klasör seç</button>
-          <button class="b go" data-k="next" type="button">Seçilenleri üret</button>
+          <button class="b go" data-k="all" type="button">Tümünü üret</button>
           <button class="b" data-k="stop" type="button">Durdur</button>
         </div>
+        <div class="row">
+          <button class="b" data-k="next" type="button">Seçilenleri üret</button>
+        </div>
         <label class="opt"><input type="checkbox" data-k="asgari"> Doğrulanamayanı listedeki bilgilerle oluştur (asgari kayıt)</label>
-        <p class="msg" data-k="msg">Tüm liste indirilmez. Tabloda işaretlediğiniz kadar talep aranır.</p>
+        <p class="msg" data-k="msg">Tümünü üret, açık sekmedeki bütün talepleri arar. 50'şer dosya yazar, 50 kayıtta durmaz.</p>
         <div class="row">
           <button class="b" data-k="wipe" type="button">Üretim kaydını sil</button>
         </div>
@@ -924,18 +1091,19 @@
     const q = (k) => root.querySelector(`[data-k="${k}"]`);
     ui = {
       panel: q('panel'), school: q('school'), count: q('count'), msg: q('msg'),
-      folder: q('folder'), next: q('next'), stop: q('stop'), asgari: q('asgari'),
+      folder: q('folder'), all: q('all'), next: q('next'), stop: q('stop'), asgari: q('asgari'),
     };
     q('tab').onclick = () => ui.panel.classList.toggle('open');
     q('folder').onclick = async () => {
       try {
         await pickDir();
-        say('Klasör hazır. Tabloda satırları işaretleyip "Seçilenleri üret"e basın.');
+        say('Klasör hazır. "Tümünü üret" açık sekmedeki bütün talepleri arar.');
       } catch (e) {
         if (e?.name !== 'AbortError') say('Klasör açılamadı. Klasör yokken üretim ZIP indirir.');
       }
       refresh();
     };
+    q('all').onclick = () => produceAll();
     q('next').onclick = () => produceSelected();
     q('stop').onclick = () => { stopFlag = true; say('Durduruluyor…'); };
     q('asgari').onchange = () => saveSetting('asgari', q('asgari').checked);
