@@ -4,7 +4,7 @@
 
   // Ekip sürümü (ekip-derle.sh true yapar): dış kaynaklar (Millî Kütüphane, Kitapyurdu) yok.
   const TEAM = true;
-  const SURUM = '1.60'; // derle.sh manifest ile aynı mı diye bakar
+  const SURUM = '1.61'; // derle.sh manifest ile aynı mı diye bakar
   const LIST_PATH = '/api/KatalogTalepleri/GetList/ByDynamic';
   const PAGE_SIZE = 50;          // sitenin sunduğu en büyük sayfa boyutu
   const DELAY_MS = 100;          // liste sayfaları arası bekleme
@@ -12,9 +12,7 @@
   const DB_NAME = 'talep-aktar';
   const SISTEM_DB = 'talep-aktar-sistem';
   const SISTEM_KEY = 'sistem-hazir';
-  const HAZIR_PAGE = 100; // sunucudan bir sayfada gelen tam eşleşen grup sayısı
   const SISTEM_GROUP_MAX = 200; // tek onayda bağlanan üst sınır (aynı katalog kaydının okulları)
-  const HAZIR_TIMEOUT = 300000; // sitenin kendi "katalogda hazır" isteği de 5 dk bekler
 
   // ---- Sayfanın kendi liste isteğini hatırla (oturum başlığı yalnız bellekte tutulur) ----
   let last = null; // { url, headers, body }
@@ -111,6 +109,7 @@
     ['Katalogda ISBN Eşleşme Sayısı', 'veritabaniIsbnEslesmeSayisi'], ['Tam Eşleşme', 'tamEslesmeMi'],
     ['Önerilen Eser Adı', 'onerilenKatalogBaslik'], ['Önerilen Yayınevi', 'onerilenKatalogYayinevi'],
     ['Önerilen Katalog No', 'onerilenKatalogId'], ['Bağlı Katalog No', 'katalogId'],
+    ['Kütüphane', (x) => libraryOf(x).name], ['Kütüphane No', (x) => libraryOf(x).id],
   ];
 
   const toRow = (item) => COLUMNS.map(([, key]) => {
@@ -356,7 +355,7 @@
   const MATCH_LIMIT = 5000;
   const RESULT_ORDER = ['Kesin', 'Kontrol: yazım farkı', 'Kontrol: şüpheli', 'Kontrol: yayınevi farklı', 'Kontrol: ad tam değil', 'Kontrol: yıl farklı', 'Koha: Kesin', 'Koha: Kontrol', 'Bulunamadı'];
   const YEAR_LEVEL = 5;
-  const MATCH_RULES = 2; // v1.20: yıl/baskı, ISBN-10/13 ve yayınevi kuralları; eski sonuçlar gerekirse yeniden eşleştirilir
+  const MATCH_RULES = 3; // v1.61: ? ! ve kesme işareti aramada silinir, da/de kökü ve eksik harf de aday olur
   const KOHA_FAILED = 'Koha araması yapılamadı';
   const KOHA_PENDING = "Veritabanında yok; Koha'ya henüz bakılmadı";
   const NOWHERE = 'Hiçbir yerde yok';
@@ -500,13 +499,15 @@
     const notes = [];
     // Talepte geçerli ISBN varsa en güçlü işaret odur (ad da tutmalı).
     const byIsbn = req.isbn?.valid ? books.filter((c) => isbnKeys(c.isbn).has(req.isbn.i13)) : [];
-    const titleOk = (c) => keys(c).includes(want) || (want.length >= 8 && keys(c)[1].includes(want))
-      || segments.some((seg) => keys(c).includes(fold(seg))) || (want.length >= 10 && keys(c).some((k) => distance(k, want, limit) <= limit));
+    const titleClose = (c) => keys(c).includes(want) || (want.length >= 8 && keys(c)[1].includes(want))
+      || segments.some((seg) => keys(c).includes(fold(seg)));
+    const titleTypo = (c) => want.length >= 10 && keys(c).some((k) => distance(k, want, limit) <= limit);
+    const titleOk = (c) => titleClose(c) || titleTypo(c);
     if (req.isbnRaw && !req.isbn?.valid) notes.push(`talepteki ISBN geçersiz (${req.isbnRaw})`);
     if (byIsbn.length && byIsbn.some(titleOk)) {
       found = byIsbn.filter(titleOk);
-      level = 0;
-      notes.push('talepteki ISBN ile bulundu');
+      level = found.some(titleClose) ? 0 : 1;
+      notes.push(level === 0 ? 'talepteki ISBN ile bulundu' : 'talepteki ISBN tutuyor, adda küçük yazım farkı var');
     } else if (byIsbn.length) {
       found = byIsbn;
       reasons.push('ISBN tutuyor ama ad farklı');
@@ -585,19 +586,39 @@
       settled: mine.length > 0 || byIsbn.some(titleOk), hasNear: near.length > 0 };
   }
 
+  // Aramaya giden metin: ? ! ve kesme işareti silinir. "Adana'da" ile "Adanada" aynı harflere iner.
+  function plainTitle(v) {
+    return String(v || '').replace(/[’‘´`']/g, '').replace(/[?!.,:;…“”"()]/g, ' ').replace(/\s+/g, ' ').trim();
+  }
+  // "Adanada" → "Adana", "İstanbulda" → "İstanbul". Kısa kök aranmaz.
+  function stemWord(word) {
+    const clean = plainTitle(word);
+    const m = clean.match(/^(.*?)(?:dan|den|tan|ten|da|de|ta|te)$/iu);
+    if (!m || m[1].length < 4) return '';
+    return m[1];
+  }
   // Sırayla denenecek sorgular. Sunucu kesme işaretine ve Türkçe harfe duyarlı olduğundan
   // sonlara doğru kısa parçalar aranır; eşleşme kararı yine tam ada göre burada verilir.
   function queries(title, publisher) {
     const { text, segments } = cleanTitle(title, publisher);
+    const plain = plainTitle(text);
     const split = (v) => v.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
-    const words = split(text);
-    const list = [['startswith', text], ['contains', text], ...segments.slice(0, 2).map((v) => ['contains', v])];
+    const words = split(plain);
+    const list = [['startswith', plain], ['contains', plain], ...segments.slice(0, 2).map((v) => ['contains', plainTitle(v)])];
     for (const w of [words, ...segments.slice(0, 1).map(split)]) {
       if (w.length > 1 && w[0].length >= 3) list.push(['contains', `${w[0]} ${w[1].slice(0, 3)}`]);
     }
     if (words.length > 2) list.push(['contains', `${words[words.length - 2]} ${words[words.length - 1].slice(0, 3)}`]); // baştaki harf hatası için
     const longest = words.slice().sort((a, b) => b.length - a.length)[0] || '';
     if (longest.length >= 7) list.push(['contains', longest]);
+    if (longest.length >= 8) {
+      list.push(['contains', longest.slice(0, 5)]);
+      list.push(['contains', longest.slice(-5)]);
+    }
+    for (const w of words) {
+      const stem = stemWord(w);
+      if (stem) list.push(['contains', stem]);
+    }
     return list.filter(([, v]) => v.length >= 3);
   }
 
@@ -833,7 +854,10 @@
         if (seen.has(c.id)) return false;
         seen.add(c.id);
         const t = fold(c.baslik);
-        return operator === 'startswith' ? t.startsWith(want) : t.includes(want);
+        if (operator === 'startswith') return t.startsWith(want);
+        if (t.includes(want)) return true;
+        const limit = want.length >= 14 ? 2 : want.length >= 10 ? 1 : 0;
+        return limit > 0 && distance(t, want, limit) <= limit;
       });
     }
     const items = list.slice(pageIndex * 100, pageIndex * 100 + 100).map(({ w, i, ...c }) => c);
@@ -1184,21 +1208,18 @@
     try {
       await reclassStored();
       const state = await getState();
-      if (!state || !state.done || state.mode !== 'tam') return say('Önce okulu arayıp "Beklemede"ye tıklayın, sonra "1 Talepleri al".');
+      const sistem = state?.mode === 'sistem';
+      if (!state || !state.done || (state.mode !== 'tam' && !sistem)) return say('Önce okulu arayıp "Beklemede"ye tıklayın, sonra "1 Talepleri al".');
       // Yerel katalog: hazır değilse yüklenir (ilk kez birkaç dakika); hazırsa sonradan eklenen kayıtlar alınır.
       if (mode !== 'koha' && await ensureLocal()) { try { await syncLocal(); } catch { /* güncellenemedi: yerel kopyayla sürer */ } }
       if (stopFlag) return say('Duraklatıldı. Yeniden basınca kaldığı yerden sürer.');
       let rows = await readStore('rows', 'getAll');
-      if (rows.length > MATCH_LIMIT) return say(`Listede ${rows.length} talep var. Tek okula daraltıp yeniden aktarın (en çok ${MATCH_LIMIT}).`);
+      if (!sistem && rows.length > MATCH_LIMIT) return say(`Listede ${rows.length} talep var. Tek okula daraltıp yeniden aktarın (en çok ${MATCH_LIMIT}).`);
       // Koha'sı yapılamamış satırlar yeniden denenir.
       const rowById = new Map(rows.map((r) => [String(r[0]), r]));
       const bound = new Set((await readStore('meta', 'getAllKeys', IDBKeyRange.bound('b:', 'b:\uffff'))).map((k) => String(k).slice(2)));
-      // Yeni kurallardan etkilenen eski sonuçlar (talepte yıl ya da ISBN var, ya da yayınevi artık tutmuyor) yeniden eşleştirilir.
-      const stale = (m) => {
-        if ((m[13] || 1) >= MATCH_RULES || bound.has(String(m[0]))) return false;
-        const q = reqOf(rowById.get(String(m[0])));
-        return !!(q.year || q.isbn?.valid || q.isbnRaw || (m[5] && !String(m[3]).startsWith('Koha') && !samePub(m[2], m[5])));
-      };
+      // Eski kural sürümüyle yazılmış ve henüz bağlanmamış sonuçlar bir kez yeniden eşleştirilir.
+      const stale = (m) => !bound.has(String(m[0])) && (m[13] || 1) < MATCH_RULES;
       const done = new Set((await readStore('meta', 'getAll', matchRange()))
         .filter((m) => !(String(m[12]).startsWith(KOHA_FAILED) && setting('kohaInMatch')) && !stale(m)).map((m) => 'm5:' + m[0]));
       let todo = rows.filter((r) => !done.has('m5:' + r[0]));
@@ -1253,7 +1274,7 @@
           let v = mode === 'koha' ? { level: RESULT_ORDER.length - 1, count: 0, years: '' } : await lookup(title, publisher, req);
           let label = RESULT_ORDER[v.level];
           let fromKoha = false;
-          const askKoha = mode === 'koha' || mode === 'both' || setting('kohaInMatch') || String(prevLabel.get(String(id)) || '').startsWith('Koha');
+          const askKoha = !sistem && (mode === 'koha' || mode === 'both' || setting('kohaInMatch') || String(prevLabel.get(String(id)) || '').startsWith('Koha'));
           if (!stopFlag && label === 'Bulunamadı' && !askKoha) v = { ...v, reason: KOHA_PENDING };
           if (!stopFlag && label === 'Bulunamadı' && askKoha) {
             v = await koha(id, title, publisher, req);
@@ -1323,9 +1344,11 @@
     const wanted = new Set(rows.map((r) => String(r[0])));
     const all = (await readStore('meta', 'getAll', matchRange())).filter((r) => wanted.has(String(r[0])));
     all.sort((a, b) => RESULT_ORDER.indexOf(a[3]) - RESULT_ORDER.indexOf(b[3]) || String(a[1]).localeCompare(String(b[1]), 'tr'));
-    const chunks = [sheetHead(MATCH_COLUMNS.map(([, w]) => w)), rowXml(MATCH_COLUMNS.map(([t]) => t)),
-      ...all.map((r) => rowXml(r.slice(0, MATCH_COLUMNS.length))), '</sheetData></worksheet>'];
-    if (force || setting('autoReport')) await download(chunks, 'Eşleştirme', `eslestirme-${new Date().toISOString().slice(0, 10)}.xlsx`);
+    if (force || setting('autoReport')) {
+      const chunks = [sheetHead(MATCH_COLUMNS.map(([, w]) => w)), rowXml(MATCH_COLUMNS.map(([t]) => t)),
+        ...all.map((r) => rowXml(r.slice(0, MATCH_COLUMNS.length))), '</sheetData></worksheet>'];
+      await download(chunks, 'Eşleştirme', `eslestirme-${new Date().toISOString().slice(0, 10)}.xlsx`);
+    }
     const counts = RESULT_ORDER.map((k) => [k, all.filter((r) => r[3] === k).length]).filter(([, n]) => n).map(([k, n]) => `${k}: ${n}`).join(' · ');
     say(`${all.length} / ${rows.length} talep eşleştirildi. ${counts}. Hiçbir talep değiştirilmedi.`);
   }
@@ -1465,8 +1488,8 @@
     return out;
   }
 
-  // ---- Tüm sistem: sitenin "Katalogda hazır" tam eşleşmeleri. Okul okul filtrelenmez.
-  // Her satır bir taleptir ve yalnız o talebin kütüphanesine bağlanır. Kişi adı tutulmaz.
+  // ---- Tüm sistem: bekleyen taleplerin hepsi alınır, eklenti kataloğu kendisi karşılaştırır.
+  // Sitenin "Katalogda hazır" menüsü kullanılmaz. Her satır yalnız kendi kütüphanesine bağlanır. Kişi adı tutulmaz.
   function libraryOf(item) {
     if (!item || typeof item !== 'object') return { name: '', id: '' };
     const nested = item.kutuphane || item.Kutuphane || {};
@@ -1494,38 +1517,10 @@
     return true;
   }
   const groupKey = (katalogId, anahtar) => JSON.stringify([String(katalogId || ''), String(anahtar || '')]);
-  const hazirListPath = (page) => '/api/KatalogTalepleri/KatalogdaHazir/Gruplar?' + new URLSearchParams({
-    PageIndex: String(page), PageSize: String(HAZIR_PAGE), fillPage: 'true' });
-  const hazirDetailPath = (katalogId, anahtar) => {
-    const q = new URLSearchParams();
-    if (anahtar) q.set('talepBasimAnahtar', anahtar);
-    const qs = q.toString();
-    return `/api/KatalogTalepleri/KatalogdaHazir/Gruplar/${encodeURIComponent(katalogId)}/Detay` + (qs ? '?' + qs : '');
-  };
-  function systemRow(g, t) {
-    const lib = libraryOf(t);
-    const id = String(t.katalogTalebiId ?? t.KatalogTalebiId ?? t.id ?? '').trim();
-    return {
-      id,
-      lib,
-      row: [id, lib.name, lib.id, String(g.katalogId || ''), g.katalogBaslik || t.baslik || '', g.katalogYayinevi || '',
-        g.katalogIsbn || '', g.katalogBasimYili ?? '', g.katalogBasimSayisi ?? '', t.baslik || g.katalogBaslik || '',
-        t.yayinevi || '', t.isbn || '', t.basimYili ?? '', t.basimSayisi ?? '', t.talepTarihi || '', g.talepBasimAnahtar || ''],
-    };
-  }
-  async function saveSystem(rows, marks, state) {
-    return tx(['rows', 'meta'], 'readwrite', (t) => {
-      for (const [key, row] of rows) t.objectStore('rows').put(row, key);
-      for (const k of marks) t.objectStore('meta').put(1, k);
-      if (state) t.objectStore('meta').put(state, 'state');
-    });
-  }
   async function openSystem() {
     const r = registry();
-    if (!r[SISTEM_DB]) {
-      r[SISTEM_DB] = { key: SISTEM_KEY, label: 'Tüm sistem · tam eşleşen' };
-      saveRegistry(r);
-    }
+    r[SISTEM_DB] = { key: SISTEM_KEY, label: 'Tüm sistem · kendi karşılaştırması' };
+    saveRegistry(r);
     useWorkspace(SISTEM_DB);
     if (ws !== SISTEM_DB) throw new Error('Bu sekmede başka bir iş sürüyor');
   }
@@ -1533,7 +1528,11 @@
     if (running) return;
     if (!last) return say('Önce Katalog Talepleri sayfasında bir sekmeye tıklayın (oturum için). Okul aramanız gerekmez.');
     try { await openSystem(); } catch (e) { return say(e.message); }
-    return exclusive(runSystemHere);
+    const before = await getState().catch(() => null);
+    if (!before?.done || before.kendi !== 1) await exclusive(runSystemHere);
+    if (stopFlag) return;
+    const after = await getState().catch(() => null);
+    if (after?.done && after.kendi === 1) return exclusive(() => match(0, 'sistem'));
   }
   async function runSystemHere() {
     running = true;
@@ -1541,86 +1540,53 @@
     refresh();
     try {
       let state = await getState();
-      if (state && state.mode !== 'sistem') {
-        await clearAll();
-        state = null;
-      }
-      if (state?.done) {
-        if (!confirm('Tüm sistemin tam eşleşen listesi daha önce alınmış. Silinip yeniden alınsın mı? Bağlanmış taleplerin kaydı da silinir; sitedeki bağlar geri açılmaz.')) {
-          return say('Liste duruyor. "3 Onayla ve bağla" ile okulları kontrol edin.');
+      if (state && state.kendi !== 1) {
+        if (!confirm('Bu liste sitenin "Katalogda hazır" menüsünden alınmış. Silinip bütün bekleyen talepler alınıp eklenti kendisi karşılaştırsın mı? Sitedeki bağlar geri açılmaz.')) {
+          return say('Liste duruyor.');
         }
         await clearAll();
         state = null;
       }
-      if (!state) state = { key: SISTEM_KEY, mode: 'sistem', next: 0, pages: null, count: null, done: false };
-      const seen = new Set((await readStore('meta', 'getAllKeys', IDBKeyRange.bound('sg:', 'sg:\uffff'))).map(String));
+      if (state?.done && state.kendi === 1) {
+        if (!confirm('Bekleyen talepler daha önce alınmış. Silinip yeniden alınıp karşılaştırılsın mı?')) {
+          return say('Liste duruyor. Karşılaştırma için "Tüm sistem"e yeniden basın; bitmiş listeyse onay ekranına geçin.');
+        }
+        await clearAll();
+        state = null;
+      }
+      if (!state) state = { key: SISTEM_KEY, mode: 'sistem', kendi: 1, next: 0, pages: null, count: null, done: false, body: 'beklemede' };
+      let size = 100;
+      let withId = true;
       while (!stopFlag) {
-        const j = await api('GET', hazirListPath(state.next), null, HAZIR_TIMEOUT);
+        const body = { sort: [{ field: 'TalepTarihi', dir: 'asc' }], filter: { field: 'TalepDurumu', operator: 'eq', value: '1' } };
+        if (withId) body.sort.push({ field: 'Id', dir: 'asc' });
+        let j;
+        try {
+          j = await api('POST', `/api/KatalogTalepleri/GetList/ByDynamic?PageIndex=${state.next}&PageSize=${size}`, body);
+        } catch (e) {
+          const msg = e.message || '';
+          if (withId && state.next === 0) { withId = false; continue; }
+          if (size > 50 && /^Sunucu (400|500)/.test(msg)) { size = 50; continue; }
+          throw e;
+        }
         const items = j?.items || j?.Items || [];
-        if (!Array.isArray(items)) throw new Error('Tam eşleşen listesi beklenen biçimde gelmedi');
-        let deferred = false;
-        for (const g of items) {
-          if (stopFlag) break;
-          const katalogId = String(g.katalogId || '');
-          const anahtar = String(g.talepBasimAnahtar || '');
-          if (!katalogId) continue;
-          const mark = 'sg:' + groupKey(katalogId, anahtar);
-          if (seen.has(mark)) continue;
-          const det = await api('GET', hazirDetailPath(katalogId, anahtar), null, HAZIR_TIMEOUT);
-          const talepler = det?.talepler || det?.Talepler || [];
-          if (!Array.isArray(talepler)) throw new Error('Grup detayı beklenen biçimde gelmedi');
-          const want = Number(g.okulSayisi) || 0;
-          if (want && talepler.length < want) {
-            const tries = Number(await readStore('meta', 'get', 'sgtry:' + groupKey(katalogId, anahtar))) || 0;
-            if (tries < 2) {
-              await tx(['meta'], 'readwrite', (t) => t.objectStore('meta').put(tries + 1, 'sgtry:' + groupKey(katalogId, anahtar)));
-              deferred = true;
-              say(`"${g.katalogBaslik || katalogId}" için ${talepler.length} / ${want} okul geldi. Eksik okul listesi yazılmadı, aynı sayfa yeniden denenecek.`);
-              continue;
-            }
-          }
-          const rows = [];
-          for (const t of talepler) {
-            const built = systemRow(g, t);
-            if (!built.id) continue;
-            rows.push([built.id, built.row]);
-          }
-          seen.add(mark);
-          await saveSystem(rows, [mark], null);
-          const named = rows.filter(([, row]) => row[1]).length;
-          say(`Tam eşleşen ${state.next + 1} / ${j.pages || '?'} · ${await rowCount()} talep · bu kayıtta ${named} okul`);
-        }
-        if (stopFlag) {
-          await saveSystem([], [], state);
-          break;
-        }
-        if (deferred) {
-          await saveSystem([], [], state);
-          await sleep(1500);
-          continue;
-        }
+        if (!Array.isArray(items)) throw new Error('Talep listesi beklenen biçimde gelmedi');
         state.pages = j.pages || j.Pages || 0;
-        state.count = j.count || j.Count || 0;
+        state.count = j.count ?? j.Count ?? state.count;
         state.next += 1;
-        const scanning = j.taramaDevamEdiyor === true || j.TaramaDevamEdiyor === true;
-        if (state.next >= state.pages && scanning) {
-          state.next = 0;
-          state.done = false;
-          await saveSystem([], [], state);
-          say(`Sunucu hâlâ tarıyor (${j.tarananTalepSayisi || 0} / ${j.toplamTalepSayisi || '?'}). Yeni tam eşleşmeler için 8 sn bekleniyor.`);
-          await sleep(8000);
-          continue;
-        }
-        state.done = state.next >= state.pages && !scanning;
-        await saveSystem([], [], state);
-        if (state.done || !items.length && state.next > state.pages) break;
+        state.done = state.next >= state.pages || items.length === 0;
+        state.kendi = 1;
+        state.mode = 'sistem';
+        await savePage(items, state);
+        const named = items.filter((it) => libraryOf(it).name).length;
+        say(`Talepler ${state.next} / ${state.pages || '?'} · ${await rowCount()} kayıt · bu sayfada kütüphanesi yazılı ${named}`);
+        if (state.done) break;
         await sleep(DELAY_MS);
       }
-      if (!state.done) return say('Duraklatıldı. "Tüm sistem" ile kaldığı yerden sürer. Yarım liste bağlanmaz.');
+      if (!state.done) return say('Duraklatıldı. "Tüm sistem" ile kaldığı yerden sürer. Liste bitmeden karşılaştırma başlamaz.');
       const n = await rowCount();
-      const schools = new Set((await readStore('rows', 'getAll')).map((r) => r[1]).filter(Boolean));
-      say(`Bitti: ${n} tam eşleşen talep, ${schools.size} kütüphane. Her satırda okul yazılı. "3 Onayla ve bağla" ile kontrol edin. Hiçbir talep henüz bağlanmadı.`);
-      if (setting('autoReport')) await exportSystemXlsx();
+      const schools = new Set((await readStore('rows', 'getAll')).map((r) => r[17]).filter(Boolean));
+      say(`Talepler alındı: ${n} bekleyen talep, ${schools.size} kütüphane. Şimdi katalogla karşılaştırılacak. Hazır menüsü kullanılmıyor.`);
     } catch (e) {
       say(e.auth
         ? 'Oturum süresi doldu. Sayfayı yenileyin, sonra "Tüm sistem" ile sürdürün.'
@@ -1635,17 +1601,20 @@
     if (running) return;
     if (!last) return say('Önce Katalog Talepleri sayfasında bir sekmeye tıklayın.');
     const state = await getState();
-    if (!state || state.mode !== 'sistem' || !state.done) return say('Önce "Tüm sistem" ile tam eşleşen listesini bitirin. Yarım liste bağlanmaz.');
+    if (!state || state.mode !== 'sistem' || !state.done || state.kendi !== 1) return say('Önce "Tüm sistem" ile bekleyen talepleri alıp karşılaştırmayı bitirin. Katalogda hazır menüsü kullanılmıyor.');
     const tried = new Set((await readStore('meta', 'getAllKeys', IDBKeyRange.bound('b:', 'b:\uffff'))).map((k) => String(k).slice(2)));
-    const rows = (await readStore('rows', 'getAll')).filter((r) => r[0] && !tried.has(String(r[0])));
-    if (!rows.length) return say('Bağlanacak tam eşleşen talep kalmadı.');
-    const groups = new Map();
-    for (const r of rows) {
-      const gk = groupKey(r[3], r[15]);
-      if (!groups.has(gk)) groups.set(gk, []);
-      groups.get(gk).push(r);
+    const byId = new Map((await readStore('rows', 'getAll')).map((r) => [String(r[0]), r]));
+    const allViews = [];
+    for (const m of await readStore('meta', 'getAll', matchRange())) {
+      const r = byId.get(String(m[0]));
+      if (!r || tried.has(String(m[0])) || !m[9]) continue;
+      if (m[3] !== 'Kesin' && m[3] !== 'Kontrol: yazım farkı') continue;
+      const anahtar = `${m[6] ?? ''}|${m[7] ?? ''}`;
+      allViews.push([m[0], r[17] || '', r[18] || '', m[9], m[4] || '', m[5] || '', m[8] || '', m[6] ?? '', m[7] ?? '',
+        r[3] || m[1] || '', r[5] || m[2] || '', r[1] || '', r[6] ?? '', r[7] ?? '', m[3], anahtar]);
     }
-    const ordered = [...groups.values()].sort((a, b) => String(a[0][4]).localeCompare(String(b[0][4]), 'tr'));
+    if (!allViews.length) return say('Kesin ya da yazım farkı eşleşmesi yok. Karşılaştırma bitmemişse "Tüm sistem" ile sürdürün.');
+    let klass = 'Kesin';
     document.getElementById('talep-onay')?.remove();
     const host = document.createElement('div');
     host.id = 'talep-onay';
@@ -1661,6 +1630,7 @@
       .hb{padding:8px 12px;border:0;border-radius:10px;background:#ffffff26;color:#fff;font-weight:600;cursor:pointer}
       .find{display:flex;gap:8px;padding:10px 16px;border-bottom:1px solid #eceff2;background:#f8f9fb}
       .find input{flex:1;padding:8px 10px;border:1px solid #d5dbe0;border-radius:10px;font-size:13px}
+      .find button.on{background:var(--acc);color:#fff;border-color:var(--acc)}
       .list{overflow:auto;flex:1;padding:8px 0}
       .g{margin:0 12px 12px;border:1px solid #e4e8ec;border-radius:12px;overflow:hidden}
       .gh{padding:10px 12px;background:#f6f8f9}
@@ -1686,9 +1656,13 @@
       :host([data-mode=dark]) .gh small,:host([data-mode=dark]) .school small,:host([data-mode=dark]) .cnt{color:#8f99a3}
     </style>
     <div class="back"><div class="box">
-      <header class="top"><div class="ttl"><b>Tüm sistem · tam eşleşenler</b><small>Her satır yalnız yazılan kütüphaneye bağlanır. Adı boş olan veya son kontrolde uyuşmayan okul atlanır.</small></div>
+      <header class="top"><div class="ttl"><b>Tüm sistem · kendi karşılaştırması</b><small>Eklenti bekleyen talepleri kendisi katalogla karşılaştırdı. Katalogda hazır menüsü kullanılmadı. Her satır yalnız yazılan kütüphaneye bağlanır.</small></div>
         <button class="hb" data-k="close">Kapat</button></header>
-      <div class="find"><input data-k="q" placeholder="Okul veya kitap ara — yanlış okulu elemek için"></div>
+      <div class="find">
+        <button class="bar on" data-k="kesin" type="button">Kesin</button>
+        <button class="bar" data-k="yazi" type="button">Yazım farkı</button>
+        <input data-k="q" placeholder="Okul veya kitap ara — yanlış okulu elemek için">
+      </div>
       <div class="list" data-k="list"></div>
       <footer>
         <button class="bar" data-k="all" type="button">Hepsini seç</button>
@@ -1700,14 +1674,22 @@
     const el = {};
     for (const n of root.querySelectorAll('[data-k]')) el[n.dataset.k] = n;
     const chosen = new Map();
+    const rowsOf = () => allViews.filter((r) => r[14] === klass);
     const bindable = (r) => !!(r[1] && r[3]);
     const visibleBindable = () => {
       const q = fold(el.q.value);
-      return rows.filter((r) => bindable(r) && (!q || fold(`${r[1]} ${r[4]} ${r[6]} ${r[9]}`).includes(q)));
+      return rowsOf().filter((r) => bindable(r) && (!q || fold(`${r[1]} ${r[4]} ${r[6]} ${r[9]}`).includes(q)));
     };
     const tally = () => {
+      const rows = rowsOf();
       const schools = new Set([...chosen.values()].map((r) => r[1]));
       const ready = visibleBindable();
+      const kesinN = allViews.filter((r) => r[14] === 'Kesin').length;
+      const yaziN = allViews.length - kesinN;
+      el.kesin.textContent = `Kesin (${kesinN})`;
+      el.yazi.textContent = `Yazım farkı (${yaziN})`;
+      el.kesin.classList.toggle('on', klass === 'Kesin');
+      el.yazi.classList.toggle('on', klass !== 'Kesin');
       el.all.textContent = ready.length > SISTEM_GROUP_MAX ? `Hepsini seç (ilk ${SISTEM_GROUP_MAX})` : `Hepsini seç (${ready.length})`;
       el.count.innerHTML = chosen.size
         ? `<b>${chosen.size}</b> talep · <b>${schools.size}</b> kütüphane · en çok ${SISTEM_GROUP_MAX}`
@@ -1717,6 +1699,13 @@
     };
     const draw = () => {
       const q = fold(el.q.value);
+      const groups = new Map();
+      for (const r of rowsOf()) {
+        const gk = groupKey(r[3], r[15]);
+        if (!groups.has(gk)) groups.set(gk, []);
+        groups.get(gk).push(r);
+      }
+      const ordered = [...groups.values()].sort((a, b) => String(a[0][4]).localeCompare(String(b[0][4]), 'tr'));
       el.list.replaceChildren();
       for (const list of ordered) {
         const shown = list.filter((r) => !q || fold(`${r[1]} ${r[4]} ${r[6]} ${r[9]}`).includes(q));
@@ -1764,7 +1753,7 @@
           name.className = ok ? 'name' : 'bad';
           name.textContent = ok ? r[1] : 'Kütüphane adı yok — bağlanmaz';
           const sub = document.createElement('small');
-          sub.textContent = ['Talep ' + r[0], r[12] || 'yıl yok', r[11] || 'ISBN yok', r[10] || ''].filter(Boolean).join(' · ');
+          sub.textContent = ['Talep ' + r[0], r[9] || '', r[12] || 'yıl yok', r[13] ? r[13] + '. baskı' : '', r[11] || 'ISBN yok', r[10] || ''].filter(Boolean).join(' · ');
           text.append(name, sub);
           lab.append(cb, text);
           box.append(lab);
@@ -1773,6 +1762,9 @@
       }
       tally();
     };
+    const pickClass = (name) => { klass = name; chosen.clear(); draw(); };
+    el.kesin.onclick = () => pickClass('Kesin');
+    el.yazi.onclick = () => pickClass('Kontrol: yazım farkı');
     el.q.oninput = draw;
     el.all.onclick = () => {
       chosen.clear();
@@ -1828,25 +1820,9 @@
         if (stopFlag) break;
         gi += 1;
         const katalogId = String(list[0][3]);
-        const anahtar = String(list[0][15] || '');
-        say(`Kontrol ${gi} / ${byGroup.size}: katalog yeniden okunuyor, henüz bağlanmadı`);
-        const det = await api('GET', hazirDetailPath(katalogId, anahtar), null, HAZIR_TIMEOUT);
-        const talepler = det?.talepler || det?.Talepler || [];
-        const fresh = new Map(talepler.map((t) => [String(t.katalogTalebiId ?? t.id ?? ''), t]));
-        const accepted = [];
-        for (const r of list) {
-          const f = fresh.get(String(r[0]));
-          if (!f || !sameLibrary(r[1], r[2], f)) {
-            const now = libraryOf(f);
-            const row = [r[0], r[1], r[4], katalogId, `Atlandı: kütüphane uyuşmadı (listede "${r[1] || 'yok'}", sistemde "${now.name || 'yok'}")`];
-            report.push(row);
-            await logError(r[0], r[4], 'bağlama öncesi okul kontrolü', row[4], { kutuphane: r[1], sistem: now.name, katalogId });
-            continue;
-          }
-          accepted.push(r);
-        }
+        say(`Kontrol ${gi} / ${byGroup.size}: her talep kendi kütüphanesiyle okunuyor, henüz bağlanmadı`);
         const verified = [];
-        await pool(accepted, 4, async (r) => {
+        await pool(list, 4, async (r) => {
           const before = await api('GET', `/api/KatalogTalepleri/${encodeURIComponent(r[0])}`);
           if (String(before?.talepDurumu) !== '1' || !liveLibraryOk(r[1], r[2], before)) {
             const now = libraryOf(before);
@@ -1895,11 +1871,15 @@
 
   async function exportSystemXlsx() {
     const rows = await readStore('rows', 'getAll');
-    rows.sort((a, b) => String(a[1]).localeCompare(String(b[1]), 'tr') || String(a[4]).localeCompare(String(b[4]), 'tr'));
+    const matches = new Map((await readStore('meta', 'getAll', matchRange())).map((m) => [String(m[0]), m]));
+    rows.sort((a, b) => String(a[17]).localeCompare(String(b[17]), 'tr') || String(a[3]).localeCompare(String(b[3]), 'tr'));
     const head = ['Kütüphane', 'Kütüphane No', 'Talep No', 'Talep: Eser Adı', 'Talep: Yayınevi', 'Talep: ISBN', 'Talep: Yıl', 'Talep: Baskı',
-      'Katalog No', 'Katalog: Eser Adı', 'Katalog: Yayınevi', 'Katalog: ISBN', 'Katalog: Yıl', 'Katalog: Baskı'];
-    const out = rows.map((r) => [r[1], r[2], r[0], r[9], r[10], r[11], r[12], r[13], r[3], r[4], r[5], r[6], r[7], r[8]]);
-    await download([sheetHead([32, 38, 38, 42, 22, 16, 10, 10, 38, 42, 22, 16, 12, 12]), rowXml(head), ...out.map(rowXml), '</sheetData></worksheet>'],
+      'Katalog No', 'Katalog: Eser Adı', 'Katalog: Yayınevi', 'Katalog: ISBN', 'Katalog: Yıl', 'Katalog: Baskı', 'Sonuç'];
+    const out = rows.map((r) => {
+      const m = matches.get(String(r[0])) || [];
+      return [r[17], r[18], r[0], r[3], r[5], r[1], r[6], r[7], m[9] || '', m[4] || '', m[5] || '', m[8] || '', m[6] ?? '', m[7] ?? '', m[3] || ''];
+    });
+      await download([sheetHead([32, 38, 38, 42, 22, 16, 10, 10, 38, 42, 22, 16, 12, 12, 24]), rowXml(head), ...out.map(rowXml), '</sheetData></worksheet>'],
       'Tam eşleşen', `tum-sistem-tam-eslesen-${new Date().toISOString().slice(0, 10)}.xlsx`);
   }
 
@@ -2532,19 +2512,28 @@
     if (isSystemWs()) {
       let rows = [];
       try { rows = await readStore('rows', 'getAll'); } catch { rows = []; }
-      const schools = new Set(rows.map((r) => r[1]).filter(Boolean));
-      let bound = 0, processed = 0;
+      const state = await getState().catch(() => null);
+      const schoolAt = state?.kendi === 1 ? 17 : 1;
+      const schools = new Set(rows.map((r) => r[schoolAt]).filter(Boolean));
+      let bound = 0, pending = 0, compared = 0;
       try {
+        const keys = await readStore('meta', 'getAllKeys', IDBKeyRange.bound('b:', 'b:\uffff'));
         const vals = await readStore('meta', 'getAll', IDBKeyRange.bound('b:', 'b:\uffff'));
-        processed = vals.length;
+        const doneIds = new Set(keys.map((k) => String(k).slice(2)));
         bound = vals.filter((b) => /^Bağlandı/.test(String(b?.[4] || ''))).length;
+        if (state?.kendi === 1) {
+          const ms = await readStore('meta', 'getAll', matchRange());
+          compared = ms.length;
+          pending = ms.filter((m) => (m[3] === 'Kesin' || m[3] === 'Kontrol: yazım farkı') && m[9] && !doneIds.has(String(m[0]))).length;
+        } else pending = Math.max(0, rows.length - keys.length);
       } catch { /* depo yok */ }
-      const pending = Math.max(0, rows.length - processed);
+      const left = state?.kendi === 1 ? Math.max(0, rows.length - compared) : 0;
       ui.sTotal.textContent = rows.length;
       ui.sDone.textContent = bound;
       ui.sBar.style.width = rows.length ? (100 * bound) / rows.length + '%' : '0';
       ui.sChips.innerHTML = rows.length
         ? `<span class="chip"><b>${schools.size}</b> kütüphane</span>`
+          + (left ? `<span class="chip dim"><b>${left}</b> karşılaştırılacak</span>` : '')
           + (pending ? `<span class="chip go"><b>${pending}</b> onay bekliyor</span>` : '')
           + (bound ? `<span class="chip"><b>${bound}</b> bağlandı</span>` : '')
         : '<span class="chip dim">Henüz liste yok</span>';
@@ -3006,7 +2995,7 @@
 
   // Satırları parça parça okur (241 bin satırı tek metinde tutmamak için).
   async function* sheetChunks() {
-    yield sheetHead([38, 16, 13, 45, 28, 24, 11, 13, 25, 11, 21, 16, 12, 45, 24, 38, 38]);
+    yield sheetHead([38, 16, 13, 45, 28, 24, 11, 13, 25, 11, 21, 16, 12, 45, 24, 38, 38, 32, 38]);
     yield rowXml(COLUMNS.map(([title]) => title));
     const d = await db();
     let after = null;
@@ -3421,7 +3410,7 @@
         <div class="track" data-k="track" hidden><i data-k="bar"></i></div>
         <p class="msg" data-k="msg">Okul adını arayıp "Beklemede"ye tıklayın, sonra adımları sırayla izleyin. Talepler yalnız 3. adımda, sizin onayınızla değişir.</p>
         <button class="big main" data-k="all"><span>1</span><div><b data-k="allText">Talepleri al</b><small>Önce okulu arayıp "Beklemede"ye tıklayın</small></div></button>
-        <button class="big out" data-k="system"><span>☰</span><div><b data-k="systemText">Tüm sistem</b><small>Tam eşleşenler, okul okul değil. Her satırda kütüphane yazar.</small></div></button>
+        <button class="big out" data-k="system"><span>☰</span><div><b data-k="systemText">Tüm sistem</b><small>Bekleyen talepleri eklenti kendisi karşılaştırır. Hazır menüsü kullanılmaz.</small></div></button>
         <button class="big out" data-k="match" title="Önce veritabanında, sonra bulunamayanlar Koha'da${TEAM ? '' : ', sonra Millî Kütüphane ve Kitapyurdu\'nda'}"><span>2</span><div>Eşleştir<small>Kitapları arar, hiçbir şeyi değiştirmez</small></div></button>
         <button class="big danger" data-k="bind"><span>3</span><div>Onayla ve bağla<small>Siz seçersiniz, bağlamadan önce sorar</small></div></button>
         <details class="more">

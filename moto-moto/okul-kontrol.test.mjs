@@ -22,8 +22,8 @@ function grab(name) {
   throw new Error(name + ' kapanmadı');
 }
 
-const fn = new Function('fold', `${grab('libraryOf')}\n${grab('sameLibrary')}\n${grab('liveLibraryOk')}\nreturn { libraryOf, sameLibrary, liveLibraryOk };`);
-const { libraryOf, sameLibrary, liveLibraryOk } = fn(fold);
+const fn = new Function('fold', `${grab('libraryOf')}\n${grab('sameLibrary')}\n${grab('liveLibraryOk')}\n${grab('plainTitle')}\n${grab('stemWord')}\nreturn { libraryOf, sameLibrary, liveLibraryOk, plainTitle, stemWord };`);
+const { libraryOf, sameLibrary, liveLibraryOk, plainTitle, stemWord } = fn(fold);
 
 test('kütüphane adı ve kimliği okunur', () => {
   assert.deepEqual(libraryOf({ kutuphaneAdi: '  Atatürk İlkokulu  ', kutuphaneId: 42 }), { name: 'Atatürk İlkokulu', id: '42' });
@@ -37,6 +37,23 @@ test('aynı okul yazım farkıyla tutar, başka okul tutmaz', () => {
   assert.equal(sameLibrary('Atatürk İlkokulu', '1', { kutuphaneAdi: 'Atatürk İlkokulu', kutuphaneId: '9' }), false);
   assert.equal(sameLibrary('', '1', { kutuphaneAdi: 'Atatürk İlkokulu', kutuphaneId: '1' }), false);
   assert.equal(sameLibrary('Atatürk İlkokulu', '1', {}), false);
+});
+
+test('kesme işareti, soru ve ünlem karşılaştırmada düşer', () => {
+  assert.equal(fold("Çınar Adana'da"), fold('Çınar Adanada'));
+  assert.equal(fold('Ne?'), fold('Ne'));
+  assert.equal(fold('Ne!'), fold('Ne'));
+  assert.equal(plainTitle("Çınar Adana'da"), 'Çınar Adanada');
+  assert.equal(plainTitle('Ne?'), 'Ne');
+  assert.equal(plainTitle('Dur!'), 'Dur');
+});
+
+test('da/de eki arama köküne iner', () => {
+  assert.equal(stemWord('Adanada'), 'Adana');
+  assert.equal(stemWord("Adana'da"), 'Adana');
+  assert.equal(stemWord('İstanbuldan'), 'İstanbul');
+  assert.equal(stemWord('Ada'), '');
+  assert.equal(stemWord('Çınar'), '');
 });
 
 test('talep kaydı okul alanı döndürmezse grup doğrulaması geçerli kalır', () => {
