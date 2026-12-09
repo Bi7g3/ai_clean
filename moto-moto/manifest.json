@@ -1,0 +1,37 @@
+{
+  "manifest_version": 3,
+  "name": "Moto Moto – Katalog Talepleri",
+  "version": "1.63",
+  "description": "Katalog taleplerini Excel’e aktarır, katalog ve Koha ile eşleştirir; yalnız onay ekranında seçip onaylananları bağlar.",
+  "content_scripts": [
+    {
+      "matches": [
+        "https://okulkutuphaneleri.meb.gov.tr/*"
+      ],
+      "js": [
+        "aktar.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "https://okulkutuphaneleri.meb.gov.tr/*"
+      ],
+      "js": [
+        "yerel.js"
+      ],
+      "run_at": "document_start"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "katalog.tsv.gz"
+      ],
+      "matches": [
+        "https://okulkutuphaneleri.meb.gov.tr/*"
+      ]
+    }
+  ]
+}
