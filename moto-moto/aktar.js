@@ -4,7 +4,7 @@
 
   // Ekip sürümü (ekip-derle.sh true yapar): dış kaynaklar (Millî Kütüphane, Kitapyurdu) yok.
   const TEAM = true;
-  const SURUM = '1.59'; // derle.sh manifest ile aynı mı diye bakar
+  const SURUM = '1.60'; // derle.sh manifest ile aynı mı diye bakar
   const LIST_PATH = '/api/KatalogTalepleri/GetList/ByDynamic';
   const PAGE_SIZE = 50;          // sitenin sunduğu en büyük sayfa boyutu
   const DELAY_MS = 100;          // liste sayfaları arası bekleme
@@ -12,7 +12,7 @@
   const DB_NAME = 'talep-aktar';
   const SISTEM_DB = 'talep-aktar-sistem';
   const SISTEM_KEY = 'sistem-hazir';
-  const HAZIR_PAGE = 20;
+  const HAZIR_PAGE = 100; // sunucudan bir sayfada gelen tam eşleşen grup sayısı
   const SISTEM_GROUP_MAX = 200; // tek onayda bağlanan üst sınır (aynı katalog kaydının okulları)
   const HAZIR_TIMEOUT = 300000; // sitenin kendi "katalogda hazır" isteği de 5 dk bekler
 
@@ -1675,9 +1675,11 @@
       button.go{padding:12px 18px;border:0;border-radius:12px;background:#b3261e;color:#fff;font-weight:700;cursor:pointer}
       button.go:disabled{opacity:.4}
       button.one{margin-top:8px;padding:6px 10px;border:1px solid var(--acc);border-radius:9px;background:#fff;color:var(--acc2);font-weight:650;cursor:pointer}
+      button.bar{padding:8px 12px;border:1px solid var(--acc);border-radius:9px;background:#fff;color:var(--acc2);font-weight:650;cursor:pointer}
+      button.bar:disabled{opacity:.4;cursor:default}
       :host([data-mode=dark]) .box{background:#1b1f24;color:#e6e9ec}
       :host([data-mode=dark]) .find,:host([data-mode=dark]) footer{background:#20252b;border-color:#2c333b}
-      :host([data-mode=dark]) .find input,:host([data-mode=dark]) button.one{background:#232930;color:#e6e9ec;border-color:#3a434d}
+      :host([data-mode=dark]) .find input,:host([data-mode=dark]) button.one,:host([data-mode=dark]) button.bar{background:#232930;color:#e6e9ec;border-color:#3a434d}
       :host([data-mode=dark]) .g{border-color:#2c333b}
       :host([data-mode=dark]) .gh{background:#232930}
       :host([data-mode=dark]) .school{border-color:#262c33}
@@ -1688,18 +1690,30 @@
         <button class="hb" data-k="close">Kapat</button></header>
       <div class="find"><input data-k="q" placeholder="Okul veya kitap ara — yanlış okulu elemek için"></div>
       <div class="list" data-k="list"></div>
-      <footer><span class="cnt" data-k="count"></span><button class="go" data-k="go" disabled>Seçilen okullara bağla</button></footer>
+      <footer>
+        <button class="bar" data-k="all" type="button">Hepsini seç</button>
+        <button class="bar" data-k="none" type="button">Seçimi temizle</button>
+        <span class="cnt" data-k="count"></span>
+        <button class="go" data-k="go" disabled>Seçilen okullara bağla</button>
+      </footer>
     </div></div>`;
     const el = {};
     for (const n of root.querySelectorAll('[data-k]')) el[n.dataset.k] = n;
     const chosen = new Map();
     const bindable = (r) => !!(r[1] && r[3]);
+    const visibleBindable = () => {
+      const q = fold(el.q.value);
+      return rows.filter((r) => bindable(r) && (!q || fold(`${r[1]} ${r[4]} ${r[6]} ${r[9]}`).includes(q)));
+    };
     const tally = () => {
       const schools = new Set([...chosen.values()].map((r) => r[1]));
+      const ready = visibleBindable();
+      el.all.textContent = ready.length > SISTEM_GROUP_MAX ? `Hepsini seç (ilk ${SISTEM_GROUP_MAX})` : `Hepsini seç (${ready.length})`;
       el.count.innerHTML = chosen.size
         ? `<b>${chosen.size}</b> talep · <b>${schools.size}</b> kütüphane · en çok ${SISTEM_GROUP_MAX}`
         : `${rows.length} talep bekliyor · kütüphane adı yazmayan satır seçilemez`;
       el.go.disabled = !chosen.size || chosen.size > SISTEM_GROUP_MAX;
+      el.all.disabled = !ready.length;
     };
     const draw = () => {
       const q = fold(el.q.value);
@@ -1760,6 +1774,12 @@
       tally();
     };
     el.q.oninput = draw;
+    el.all.onclick = () => {
+      chosen.clear();
+      for (const r of visibleBindable().slice(0, SISTEM_GROUP_MAX)) chosen.set(String(r[0]), r);
+      draw();
+    };
+    el.none.onclick = () => { chosen.clear(); draw(); };
     el.close.onclick = () => host.remove();
     el.go.onclick = () => {
       const picked = [...chosen.values()];
