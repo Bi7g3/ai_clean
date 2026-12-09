@@ -1,0 +1,201 @@
+MOTO MOTO — KATALOG TALEPLERİ EKLENTİSİ (sürüm 1.59) — KURULUM VE KULLANIM
+
+Bu eklenti okulkutuphaneleri.meb.gov.tr Katalog Talepleri sayfasında çalışır.
+Talepleri Excel'e alır, veritabanında ve Koha'da arar, yalnız sizin seçip
+onayladığınız talepleri bağlar.
+Okul ve kişi bilgisi dosyaların içine yazılmaz (dosya adında yalnız okul adı olur),
+hiçbir yere gönderilmez. Siteye giriş bilginiz yalnız açık sekmede kullanılır.
+
+------------------------------------------------------------
+KURULUM (bir kez)
+------------------------------------------------------------
+1. Zip dosyasını bir klasöre çıkarın. Klasörü silmeyin, eklenti oradan çalışır.
+2. Chrome'da adres çubuğuna chrome://extensions yazın.
+3. Sağ üstte "Geliştirici modu"nu açın.
+4. "Paketlenmemiş öğe yükle" düğmesine basın, çıkardığınız klasörü seçin
+   (içinde manifest.json olan klasör).
+5. Kartta "Moto Moto – Katalog Talepleri 1.59" görünmeli.
+
+Yeni sürüm gelirse: klasördeki dosyaları yenileriyle değiştirin,
+chrome://extensions sayfasında karttaki ↻ düğmesine basın, siteyi yenileyin.
+
+
+------------------------------------------------------------
+KISACA (3 adım)
+------------------------------------------------------------
+Katalog Talepleri sayfasında sol altta maskotlu "Moto Moto" düğmesi çıkar,
+panel onunla açılır.
+
+  Önce: arama kutusuna okulun adını yazın, "Beklemede" sekmesine tıklayın.
+  1  Talepleri al     → okulun bekleyen talepleri alınır (Excel de iner).
+  2  Eşleştir         → bir menü açılır: 10, 20, 30, 50 talep ya da
+                        "Tümünü eşleştir". Kitaplar veritabanında, sonra
+                        Koha'da aranır. Hiçbir şeyi değiştirmez.
+                        "← Geri" ana ekrana döner.
+  3  Onayla ve bağla  → listeden kontrol edip seçtiklerinizi bağlar.
+                        Bağlamadan önce sorar.
+
+Diğer düğmeler panelin altındaki "Diğer işlemler" içinde; genelde gerekmez.
+
+TÜM SİSTEM (1.59): "Tüm sistem" okul okul aramaz. Sitenin "Katalogda hazır"
+listesindeki tam eşleşen taleplerin hepsini alır. Listede her satırda o talebin
+kütüphanesi yazar; bağlama yalnız o kütüphanenin talep numarasına gider.
+Kütüphane adı boşsa veya bağlamadan hemen önceki kontrolde listedeki adla
+uyuşmuyorsa o satır atlanır, başka okula yazılmaz. Eklenti bu listede kitabı
+yeniden eşleştirmez; sitenin tam eşleşme gruplarını kullanır.
+
+YEREL KATALOG (1.58'den itibaren): eklentinin içinde bütün katalog var
+(katalog.tsv.gz, ≈1,5 milyon kayıt). İlk "Eşleştir"de bu bilgisayarın tarayıcısına
+bir kez yüklenir (5–10 dakika, panelde ilerleme görünür; yarıda kalırsa kaldığı yerden
+sürer). Sonra eşleştirmenin veritabanı araması sunucuya sormadan, bu bilgisayarda
+yapılır: çok daha hızlıdır ve sunucuyu yormaz. Döküm tarihinden sonra eklenen kayıtlar
+her eşleştirmeden önce sunucudan alınır. Koha araması, talep listesi ve bağlama yine
+sunucudadır. Durumu ⚙ Ayarlar → "Yerel katalog" satırında görünür.
+
+------------------------------------------------------------
+AYRINTILAR
+------------------------------------------------------------
+1. Panelin üstünde okul ve özet görünür: kaç talep tamamlandı, kaçı onayınızı
+   bekliyor, kaçı bulunamadı.
+2. "Talepleri al" yarıda kalırsa düğme "Talepleri almaya devam et" olur.
+3. "Eşleştir" menüsünde 10/20/30/50: sıradaki henüz aranmamış o kadar talep
+   veritabanında, bulunamazsa hemen Koha'da aranır (hepsi arandıysa Koha'sı
+   bekleyenlerden o kadarı). "Tümünü eşleştir" önce bütün talepleri veritabanında arar (hızlı; sonuçlar hemen
+   onay ekranına düşer, bağlamaya başlayabilirsiniz), ardından bulunamayanları
+   kendiliğinden Koha'da arar (yavaş).
+   "Diğer işlemler"de: "Koha: sonraki 30" / "Koha: tümü" (yalnız Koha aşaması).
+   Yalnız okur, hiçbir şeyi değiştirmez. 1500 talep yaklaşık 40 dakika–1 saat sürer (sitenin hızına bağlı).
+   Hız kendini ayarlar: aynı anda 8 taleple başlar, site kaldırıyorsa 16'ya
+   kadar çıkar, hata ya da gecikme olursa yarıya iner. Panelde "aynı anda N
+   talep" ve kaç kez yavaşladığı yazar.
+   Bu sırada Chrome penceresini kapatmayın; bilgisayar uyumasın.
+   Yarıda kalırsa yeniden basın, kaldığı yerden devam eder.
+   "Yeniden tara" (Diğer işlemler): daha önce eşleştirilmiş ama Kesin olmayan ve
+   bağlanmamış talepleri yeniden arar. Biri sonradan doğru kaydı veritabanına
+   eklediyse talep Kesin'e çıkar ya da sınıfı değişir (ör. Koha: Kesin → Kesin).
+   Son 24 saatte taranmışları atlar (hepsi taranmışsa sorar). Yalnız okur.
+4. "Onayla ve bağla" → onay ekranı açılır. Üstte renkli sekmeler sınıflardır
+   (yeşil Kesin, sarı Kontrol, mavi Koha, gri bağlanamayanlar; yanında sayısı),
+   başlıkta seçili sınıfın kısa açıklaması yazar. Bağlarken yapılacak düzeltmeler
+   (ad, ISBN, yayınevi) sol alttaki "⚙ Bağlarken düzelt" kutusundadır. Sınıf seçin, satırlara bakın, işaretleyin,
+   "Seçilenleri bağla" → Tamam.
+   - Solda okulun yazdığı ad, sağda bağlanacak katalog kaydı.
+   - "Hiçbir yerde yok" sınıfı: veritabanında da Koha'da da bulunamayan talepler.
+     Seçilemez, bağlanmaz. Her satırda "Millet Kütüphanesi'nde ara" düğmesi var:
+     basınca katalog.mk.gov.tr yeni sekmede açılır (ISBN geçerliyse ISBN ile,
+     değilse adla). Arama yalnız sizin tıklamanızla yapılır.
+     Sarı yerler iki ad arasındaki farktır.
+   - Bir partide en çok 25 talep; "Kesin" sınıfında 50 (bir sayfanın tamamı,
+     "Bu sayfanın hepsini işaretle (50)" düğmesi), Koha'dan aktarmada 20.
+   - "Talep adını katalogdaki adla değiştir" kutusu işaretliyse talebin adı
+     katalogdaki adla düzeltilir, eski ad indirilen dosyada kalır.
+   - "Geçersiz ISBN'i katalogdakiyle değiştir (katalogda yoksa sil)" kutusu
+     işaretliyse: talepteki ISBN geçersizse (869… barkod, yanlış hane) ya da boşsa
+     katalogdaki kaydın geçerli ISBN'i yazılır; katalog kaydında geçerli ISBN yoksa
+     geçersiz ISBN silinir. Geçerli ISBN'e dokunulmaz. Eski ISBN dosyada kalır.
+   - "Yayınevini katalogdakiyle değiştir (yalnız ISBN ve ad tutuyorsa)": talepteki
+     ISBN katalog kaydıyla aynı ve ad tutuyorsa (yazım farkı, harf, alt başlık hoş
+     görülür) talebin yayınevi katalogdakiyle değiştirilir. Yalnız adla eşleşenlere
+     dokunulmaz. Site yayınevi değişikliğini kabul etmezse bağlama yine yapılır,
+     dosyada "Sunucu değiştirmedi" yazar.
+   - Bağlama kaydı her zaman tutulur ("Durum raporu" ile alınır). ⚙ Ayarlar'da
+     "İşlemlerden sonra Excel indir" açıksa her parti sonunda baglama-….xlsx da iner.
+   - Liste 50'şer satırlık sayfalardır; altta "‹ Önceki 1 2 3 … Sonraki ›" ile
+     geçilir. Sayfa değiştirince işaretledikleriniz korunur. "Bu sayfadan 25
+     tanesini işaretle" yalnız açık sayfanın ilk 25'ini seçer (öteki seçimler kalkar).
+   - Onay ekranında "Bu sınıfı indir": seçili sınıfın bütün satırları Excel'e iner.
+5. "Durum raporu" (Diğer işlemler) → okulun bütün talepleri tek dosyada: her talebin
+   durumu (Bağlandı, Koha'dan aktarıldı, Onay bekliyor, Elle bakılmalı,
+   Bulunamadı…), neye bağlandığı ve eski adı. Bağlama sırasında cevabı
+   belirsiz kalan talepler sistemden okunarak düzeltilir (yalnız okuma).
+
+ELLE İŞLEDİKLERİNİZ: sitede elle reddettiğiniz ya da tamamladığınız talepler onay
+ekranında görünmeye devam eder (eklenti bilmez). Onay ekranındaki "Sistemden güncelle"
+ya da "Diğer işlemler"deki "Durumları güncelle" okulun bekleyen listesini siteden yeniden okur
+(yalnız okuma) ve artık Beklemede olmayanları listeden çıkarır. Ardından
+kataloğa EN SON EKLENEN kayıtları (son bakmadan bu yana, en çok 24 saat ve 2500
+kayıt) okuyup veritabanında bulunamamış taleplerle ("Hiçbir yerde yok", "Dış
+kaynakta var", "Koha: Kesin") karşılaştırır: siz MARCXML İçe Aktarım ile kitabı
+eklediyseniz talep Kesin'e (ISBN'siz kayıtta Kontrol'e) geçer, onay ekranından
+bağlarsınız. Siteye birkaç istek gider, birkaç saniye sürer. Daha önce eklenmiş
+kayıtlar için "Diğer işlemler → Bulunamayanlara tek tek bak" (yavaş) kullanılır.
+Bulunamayanın eski sonucu aynen kalır.
+
+İLK KEZ: yalnız 1 talep seçip bağlayın, sitede Tamamlandı sekmesinde
+doğru göründüğünü kontrol edin, sonra 25'erli devam edin.
+
+------------------------------------------------------------
+AYARLAR (panelin sağ üstündeki ⚙)
+------------------------------------------------------------
+- Maskot: Hippo, Penguen, Kedi, Baykuş, Panda, Bal porsuğu (göz kırpar, iş sürerken zıplar,
+  panel açıkken başlıkta el sallar).
+- Görünüm: Açık, Koyu ya da Sistem (bilgisayarın açık/koyu ayarını izler).
+- Renk: Yeşil, Mavi, Lacivert, Mor, Turuncu, Bordo.
+- İş bitince (siz başka sekmedeyken): sekme başlığında "✅ Moto Moto: iş bitti" yanıp söner,
+  kısa bir ses çalar; istenirse masaüstü bildirimi (ilk seferde tarayıcı izin ister).
+  İş durursa "⚠️ Moto Moto: durdu" yazar. Sekmeye dönünce başlık eski haline gelir.
+- İşlemlerden sonra Excel indir (varsayılan KAPALI): açıksa liste alınınca, eşleştirme
+  ve bağlama bitince Excel iner. Kapalıyken kayıtlar yine tutulur; "Listeyi indir",
+  "Bu sınıfı indir" ve "Durum raporu" her zaman indirir.
+- Okul verisini dışa aktar: o okulun tarayıcıdaki bütün kayıtları (liste, eşleştirmeler,
+  bağlamalar ve bağlama hataları) tek .json dosyasına iner. Bağlama ya da Koha'dan
+  aktarma "Durdu: …" derse hata (talep, adım, sitenin mesajı) kaydedilir; bu dosyayı
+  gönderin.
+
+- Deneme (5 sayfa) ve "Okulun kaydını sil" de buradadır.
+
+------------------------------------------------------------
+BİRDEN ÇOK OKUL (aynı anda, ayrı sekmelerde)
+------------------------------------------------------------
+- Her okul için ayrı sekme açın; her sekmede okul adını arayıp
+  "Beklemede"ye tıklayın, sonra "1 Talepleri al". Her okulun kayıtları ayrıdır,
+  sekmeler birbirini silmez. Siteye bir kez giriş yapmanız yeterli.
+- Panelin üstündeki listeden sekmenin okulunu değiştirebilirsiniz.
+- Aynı okul iki sekmede aynı anda çalıştırılamaz; panel uyarır.
+- İndirilen dosyaların adının başında okul adı olur.
+- Bir kişi için 2–3 sekme yeterli; çok fazla açmak siteyi yavaşlatabilir.
+
+------------------------------------------------------------
+SINIFLAR
+------------------------------------------------------------
+Kesin              Ad ve yayınevi tutuyor. Yine de her partiye kısaca göz atın.
+Kontrol: ...       Ad, yayınevi, dizi ya da cilt farkı var. Tek tek bakın.
+Kontrol: yıl farklı Talepteki yıl katalogda yok; en yakın yılın kaydı önerilir. Elle bakın.
+Koha: Kesin        Veritabanında yok, Koha'da tutan kayıt var. Bağlarken
+                   kayıt kataloğa EKLENİR; partide en çok 20. Önce hepsi birlikte
+                   kontrol edilir ("Kontrol ediliyor": ISBN ve ad ile veritabanına
+                   yeniden bakılır), sonra tek tek aktarılır. Koha kaydının ISBN'i
+                   veritabanında başka adla varsa aktarılmaz, "Kontrol: şüpheli" olur.
+Koha: Kontrol      Koha'da benzer kayıt var; elle bakın.
+Bulunamadı         Hiçbir yerde yok; elle araştırılmalı (MARCXML).
+
+KURALLAR
+- Talepte YIL varsa yalnız o yılın kaydı "Kesin" olur; baskı sayısı da yazılmışsa
+  o baskı aranır. Aynı ISBN farklı yıl/baskı ayrı kayıttır.
+- Talepte yıl YOKSA (yönetici kuralı) birden çok kayıttan ISBN'lisi, sonra en yeni yılı seçilir.
+- Talepte geçerli ISBN varsa (10 ya da 13 haneli, kontrol hanesi doğru) önce ISBN ile
+  aranır; katalogdaki 10 ve 13 haneli biçimlerin ikisine de bakılır. 869… ile başlayan
+  barkod numaraları ISBN sayılmaz, nedende "talepteki ISBN geçersiz" yazar.
+- Aynı ISBN farklı adlı kayıtlarda geçiyorsa (takım/set ISBN'i) "Kesin" verilmez.
+  Koha'da aynı kitap her kütüphanede ayrı kayıt olduğundan orada yalnız cilt/sayı
+  numarası farklı kayıtlar takım sayılır.
+- Talep adı değiştirilirken katalog adındaki yazar, çevirmen, resimleyen (çev., res.,
+  haz. ...) bilgisi talep adına yazılmaz.
+- Kısa yayınevi adları ("Can", "Nar") başka adın içinde geçti diye eşleşmez
+  (Aydıncan ≠ Can, Nar ≠ Çınar).
+- Durum raporunun başında, farklı yılın ya da yayınevinin kaydına bağlanmış talepler
+  "UYARI" sütunuyla listelenir.
+Yanlış bağlama geri alınamayabilir: emin olmadığınız satırı işaretlemeyin.
+
+------------------------------------------------------------
+DİKKAT
+------------------------------------------------------------
+- ⚙ Ayarlar'daki "Okulun kaydını sil" o sekmedeki okulun kayıtlarını (eşleştirme sonuçları dahil)
+  siler. Aktarılmış bir okulda "Talepleri al" ya da "Deneme" de yeniden
+  başlatır; "Talepleri al" önce sorar. Bağlama bitmeden bunlara basmayın.
+  Diğer okullar etkilenmez.
+- Site geçici olarak yanıt vermezse (503 "Sistem geçici olarak kullanılamıyor" gibi)
+  eklenti 5, 15 ve 30 sn bekleyip yeniden dener; bağlamada önce talebin durumuna bakar,
+  iki kez bağlamaz. Site hâlâ yanıt vermezse durur; talep onay ekranında kalır.
+- Panel "Durdu: …" derse o talep bağlanmamıştır; ekran görüntüsünü paylaşın.
+- Oturum anahtarı süresi dolunca eklenti kendisi yeniler. Yine de "Oturum süresi doldu" derse siteye yeniden girip sekmeye tıklayın, devam edin.
